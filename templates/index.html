@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SQL Agent UI</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.2), transparent 28%),
+        radial-gradient(circle at bottom right, rgba(34, 197, 94, 0.18), transparent 30%),
+        linear-gradient(180deg, #020617 0%, #111827 100%);
+    }
+
+    .page {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 36px 24px;
+    }
+
+    .hero {
+      display: grid;
+      gap: 24px;
+      margin-bottom: 32px;
+    }
+
+    .hero h1 {
+      margin: 0;
+      font-size: clamp(2.6rem, 4vw, 4rem);
+      line-height: 0.95;
+    }
+
+    .hero p {
+      margin: 0;
+      max-width: 780px;
+      font-size: 1.05rem;
+      color: #cbd5e1;
+    }
+
+    .card {
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 28px;
+      padding: 32px;
+      backdrop-filter: blur(18px);
+      box-shadow: 0 40px 120px rgba(15, 23, 42, 0.35);
+    }
+
+    .form-group label {
+      display: block;
+      margin-bottom: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: #f8fafc;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 180px;
+      padding: 18px 20px;
+      border-radius: 20px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(15, 23, 42, 0.88);
+      color: #e2e8f0;
+      font-size: 1rem;
+      line-height: 1.65;
+      resize: vertical;
+    }
+
+    textarea::placeholder {
+      color: rgba(226, 232, 240, 0.55);
+    }
+
+    .button-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 14px;
+      align-items: center;
+      margin-top: 18px;
+    }
+
+    button {
+      border: none;
+      border-radius: 16px;
+      padding: 16px 26px;
+      background: linear-gradient(135deg, #60a5fa, #22c55e);
+      color: #020617;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+    }
+
+    button:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 18px 38px rgba(34, 197, 94, 0.24);
+    }
+
+    .hint {
+      color: #94a3b8;
+      font-size: 0.96rem;
+    }
+
+    .samples {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 28px;
+    }
+
+    .sample-chip {
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(148, 163, 184, 0.12);
+      color: #e2e8f0;
+      font-size: 0.96rem;
+    }
+
+    .panel {
+      margin-top: 28px;
+      display: grid;
+      gap: 18px;
+    }
+
+    .panel h2 {
+      margin: 0;
+      font-size: 1.4rem;
+      color: #f8fafc;
+    }
+
+    .panel-box {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 26px;
+      padding: 24px;
+    }
+
+    .answer {
+      color: #dbeafe;
+      background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.16), transparent 30%),
+        rgba(15, 23, 42, 0.96);
+      border: 1px solid rgba(59, 130, 246, 0.24);
+    }
+
+    .error {
+      color: #fee2e2;
+      background: rgba(139, 0, 0, 0.14);
+      border: 1px solid rgba(248, 113, 113, 0.22);
+    }
+
+    .panel-box pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #e2e8f0;
+      font-size: 0.98rem;
+      line-height: 1.7;
+    }
+
+    .answer-content {
+      color: #e2e8f0;
+      font-size: 1.05rem;
+      line-height: 1.6;
+    }
+    
+    .answer-content p {
+      margin-top: 0;
+      margin-bottom: 16px;
+    }
+
+    .answer-content ul, .answer-content ol {
+      margin-top: 0;
+      margin-bottom: 16px;
+      padding-left: 24px;
+    }
+
+    .answer-content li {
+      margin-bottom: 8px;
+    }
+
+    .answer-content table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 16px;
+      font-size: 0.95rem;
+    }
+
+    .answer-content th, .answer-content td {
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      padding: 12px 16px;
+      text-align: left;
+    }
+
+    .answer-content th {
+      background: rgba(148, 163, 184, 0.1);
+      font-weight: 600;
+      color: #f8fafc;
+    }
+
+    .answer-content tr:nth-child(even) {
+      background: rgba(255, 255, 255, 0.02);
+    }
+    
+    .answer-content strong {
+      color: #f8fafc;
+    }
+
+    footer {
+      margin-top: 40px;
+      padding-top: 18px;
+      border-top: 1px solid rgba(226, 232, 240, 0.08);
+      color: #94a3b8;
+      font-size: 0.92rem;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 999px;
+      background: rgba(14, 165, 233, 0.12);
+      color: #bae6fd;
+      font-size: 0.92rem;
+      border: 1px solid rgba(56, 189, 248, 0.18);
+    }
+
+    @media (max-width: 640px) {
+      .hero {
+        text-align: center;
+      }
+
+      .button-row {
+        justify-content: stretch;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="page">
+    <section class="hero">
+      <div>
+        <h1>Data Agent</h1>
+      </div>
+    </section>
+
+    <section class="card">
+      <form method="post">
+        <div class="form-group">
+          <label for="question">Ask a question</label>
+          <textarea id="question" name="question"
+            placeholder="Example: How many invoices were created in 2010?">{{ question }}</textarea>
+        </div>
+
+        <div class="button-row">
+          <span class="hint">Write your question naturally. The agent handles the SQL work.</span>
+          <button type="submit">Ask SQL Agent</button>
+        </div>
+
+        <div class="samples">
+          {% for sample in sample_questions %}
+          <div class="sample-chip">{{ sample }}</div>
+          {% endfor %}
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      {% if error %}
+      <div class="panel-box error">
+        <h2>Something went wrong</h2>
+        <pre>{{ error }}</pre>
+      </div>
+      {% endif %}
+
+      {% if answer %}
+      <div class="panel-box answer">
+        <h2>Answer</h2>
+        <div class="answer-content">{{ answer | safe }}</div>
+      </div>
+      {% endif %}
+    </section>
+
+    <footer>
+      <div>Simple SQL question interface for the Chinook sample database.</div>
+      <div class="badge">Tip: start with a short business question.</div>
+    </footer>
+  </div>
+</body>
+
+</html>
