@@ -4,308 +4,424 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SQL Agent UI</title>
+  <title>Data Agent</title>
   <style>
     :root {
-      color-scheme: light;
+      color-scheme: dark;
       font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      background: #0f172a;
-      color: #e2e8f0;
+      --bg-card: rgba(15, 23, 42, 0.9);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-2: #22c55e;
     }
 
-    * {
-      box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
     body {
       margin: 0;
       min-height: 100vh;
+      color: var(--text);
       background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.2), transparent 28%),
-        radial-gradient(circle at bottom right, rgba(34, 197, 94, 0.18), transparent 30%),
+        radial-gradient(circle at bottom right, rgba(34, 197, 94, 0.16), transparent 30%),
         linear-gradient(180deg, #020617 0%, #111827 100%);
     }
 
-    .page {
-      max-width: 980px;
-      margin: 0 auto;
-      padding: 36px 24px;
-    }
+    .page { max-width: 920px; margin: 0 auto; padding: 32px 22px 64px; }
 
-    .hero {
-      display: grid;
-      gap: 24px;
-      margin-bottom: 32px;
-    }
+    /* --- hero (compact) --- */
+    .hero { margin-bottom: 22px; }
+    .hero h1 { margin: 0; font-size: clamp(2rem, 4vw, 3rem); line-height: 1; }
+    .hero p { margin: 10px 0 0; max-width: 720px; color: #cbd5e1; font-size: 1.02rem; }
 
-    .hero h1 {
-      margin: 0;
-      font-size: clamp(2.6rem, 4vw, 4rem);
-      line-height: 0.95;
-    }
-
-    .hero p {
-      margin: 0;
-      max-width: 780px;
-      font-size: 1.05rem;
-      color: #cbd5e1;
+    /* --- flash --- */
+    .flash {
+      margin-bottom: 16px; padding: 13px 18px; border-radius: 14px;
+      background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(34, 197, 94, 0.28);
+      color: #dcfce7; font-size: 0.95rem;
     }
 
     .card {
-      background: rgba(15, 23, 42, 0.9);
-      border: 1px solid rgba(148, 163, 184, 0.16);
-      border-radius: 28px;
-      padding: 32px;
-      backdrop-filter: blur(18px);
-      box-shadow: 0 40px 120px rgba(15, 23, 42, 0.35);
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 22px; padding: 26px;
     }
 
-    .form-group label {
-      display: block;
-      margin-bottom: 12px;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-      color: #f8fafc;
+    /* --- empty state upload --- */
+    .empty {
+      text-align: center; padding: 44px 26px;
+      border: 1.5px dashed rgba(96, 165, 250, 0.4); border-radius: 22px;
+      background: rgba(15, 23, 42, 0.6);
     }
+    .empty .icon { font-size: 2.4rem; }
+    .empty h2 { margin: 12px 0 6px; font-size: 1.5rem; color: #f8fafc; }
+    .empty p { margin: 0 0 22px; color: var(--muted); }
 
-    textarea {
-      width: 100%;
-      min-height: 180px;
-      padding: 18px 20px;
-      border-radius: 20px;
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      background: rgba(15, 23, 42, 0.88);
-      color: #e2e8f0;
-      font-size: 1rem;
-      line-height: 1.65;
-      resize: vertical;
+    /* --- dataset bar --- */
+    .dataset-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 14px; padding: 16px 20px; margin-bottom: 20px; border-radius: 18px;
+      background: var(--bg-card); border: 1px solid var(--border);
     }
+    .dataset-bar .meta { display: grid; gap: 4px; }
+    .dataset-bar .label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); }
+    .dataset-bar .name { font-size: 1.05rem; font-weight: 700; color: #f8fafc; }
+    .dataset-bar .tables { font-size: 0.88rem; color: #cbd5e1; }
+    .dataset-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
-    textarea::placeholder {
-      color: rgba(226, 232, 240, 0.55);
-    }
+    .upload-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
-    .button-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 14px;
-      align-items: center;
-      margin-top: 18px;
+    input[type="file"] { color: #cbd5e1; font-size: 0.9rem; max-width: 100%; }
+    input[type="file"]::file-selector-button {
+      border: none; border-radius: 11px; padding: 9px 15px; margin-right: 11px;
+      background: rgba(96, 165, 250, 0.16); color: #bae6fd; font-weight: 600; cursor: pointer;
     }
 
     button {
-      border: none;
-      border-radius: 16px;
-      padding: 16px 26px;
-      background: linear-gradient(135deg, #60a5fa, #22c55e);
-      color: #020617;
-      font-size: 1rem;
-      font-weight: 700;
-      cursor: pointer;
-      transition: transform 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+      border: none; border-radius: 13px; padding: 13px 22px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #020617; font-size: 0.98rem; font-weight: 700; cursor: pointer;
+      transition: transform 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
     }
-
-    button:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 18px 38px rgba(34, 197, 94, 0.24);
+    button:hover { transform: translateY(-1px); box-shadow: 0 14px 30px rgba(34, 197, 94, 0.2); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.06); color: var(--text);
+      border: 1px solid rgba(148, 163, 184, 0.2); font-weight: 600; padding: 11px 16px; font-size: 0.9rem;
     }
+    .btn-secondary:hover { box-shadow: none; transform: none; background: rgba(255, 255, 255, 0.1); }
 
-    .hint {
-      color: #94a3b8;
-      font-size: 0.96rem;
+    /* --- question card --- */
+    .form-group label {
+      display: block; margin-bottom: 10px; font-weight: 600; color: #f8fafc;
     }
-
-    .samples {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px;
-      margin-top: 28px;
+    textarea {
+      width: 100%; min-height: 120px; padding: 16px 18px; border-radius: 16px;
+      border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(15, 23, 42, 0.88);
+      color: var(--text); font-size: 1rem; line-height: 1.6; resize: vertical;
     }
+    textarea::placeholder { color: rgba(226, 232, 240, 0.5); }
 
+    .button-row {
+      display: flex; flex-wrap: wrap; justify-content: space-between;
+      gap: 12px; align-items: center; margin-top: 14px;
+    }
+    .hint { color: var(--muted); font-size: 0.92rem; }
+
+    .samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 20px; }
     .sample-chip {
-      padding: 14px 16px;
-      border-radius: 16px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(148, 163, 184, 0.12);
-      color: #e2e8f0;
-      font-size: 0.96rem;
+      padding: 12px 15px; border-radius: 14px; background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(148, 163, 184, 0.12); color: var(--text); font-size: 0.92rem;
+      cursor: pointer; transition: background 140ms ease, border-color 140ms ease;
     }
+    .sample-chip:hover { background: rgba(96, 165, 250, 0.12); border-color: rgba(96, 165, 250, 0.3); }
 
-    .panel {
-      margin-top: 28px;
-      display: grid;
-      gap: 18px;
-    }
-
-    .panel h2 {
-      margin: 0;
-      font-size: 1.4rem;
-      color: #f8fafc;
-    }
+    /* --- results panel (thinking + answer) --- */
+    .results { margin-top: 22px; display: grid; gap: 16px; }
 
     .panel-box {
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(148, 163, 184, 0.18);
-      border-radius: 26px;
-      padding: 24px;
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 20px; padding: 22px;
     }
 
+    /* thinking box, made prominent */
+    .thinking {
+      border: 1px solid rgba(96, 165, 250, 0.32);
+      background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.14), transparent 42%), var(--bg-card);
+    }
+    .trace-head { display: flex; align-items: center; gap: 11px; margin-bottom: 14px; color: #f8fafc; font-weight: 700; font-size: 1.05rem; }
+    .spinner {
+      width: 16px; height: 16px; border: 2px solid rgba(148, 163, 184, 0.3);
+      border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .trace { display: grid; gap: 9px; }
+    .step {
+      display: grid; gap: 8px; padding: 12px 15px; border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(148, 163, 184, 0.12);
+      animation: fadein 220ms ease;
+    }
+    @keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .step .step-label { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 0.95rem; font-weight: 600; }
+    .step .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-2); flex: none; }
+    .step pre {
+      margin: 0; padding: 12px 14px; border-radius: 11px; background: rgba(2, 6, 23, 0.7);
+      border: 1px solid rgba(56, 189, 248, 0.18); overflow-x: auto; color: #bae6fd;
+      font-family: 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace; font-size: 0.86rem; line-height: 1.5;
+    }
+    .step .detail { color: var(--muted); font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; }
+
+    /* answer box, structured */
     .answer {
-      color: #dbeafe;
-      background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.16), transparent 30%),
-        rgba(15, 23, 42, 0.96);
-      border: 1px solid rgba(59, 130, 246, 0.24);
+      border: 1px solid rgba(34, 197, 94, 0.26);
+      background: radial-gradient(circle at top left, rgba(34, 197, 94, 0.1), transparent 40%), var(--bg-card);
     }
+    .answer h2 { margin: 0 0 14px; font-size: 1.3rem; color: #f8fafc; display: flex; align-items: center; gap: 9px; }
+    .answer-stream { white-space: pre-wrap; word-break: break-word; color: var(--text); font-size: 1.02rem; line-height: 1.6; }
 
-    .error {
-      color: #fee2e2;
-      background: rgba(139, 0, 0, 0.14);
-      border: 1px solid rgba(248, 113, 113, 0.22);
+    .answer-content { color: var(--text); font-size: 1.03rem; line-height: 1.65; }
+    .answer-content > *:first-child { margin-top: 0; }
+    .answer-content > *:last-child { margin-bottom: 0; }
+    .answer-content h1, .answer-content h2, .answer-content h3 { color: #f8fafc; margin: 20px 0 10px; }
+    .answer-content p { margin: 0 0 14px; }
+    .answer-content ul, .answer-content ol { margin: 0 0 14px; padding-left: 22px; }
+    .answer-content li { margin-bottom: 6px; }
+    .answer-content strong { color: #f8fafc; }
+    .answer-content code {
+      background: rgba(2, 6, 23, 0.6); border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 6px; padding: 1px 6px; font-size: 0.9em; color: #bae6fd;
     }
+    .answer-content table { width: 100%; border-collapse: collapse; margin: 4px 0 16px; font-size: 0.95rem; display: block; overflow-x: auto; }
+    .answer-content th, .answer-content td { border: 1px solid rgba(148, 163, 184, 0.2); padding: 11px 15px; text-align: left; white-space: nowrap; }
+    .answer-content th { background: rgba(148, 163, 184, 0.1); font-weight: 600; color: #f8fafc; }
+    .answer-content tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
 
-    .panel-box pre {
-      margin: 0;
-      white-space: pre-wrap;
-      word-break: break-word;
-      color: #e2e8f0;
-      font-size: 0.98rem;
-      line-height: 1.7;
-    }
-
-    .answer-content {
-      color: #e2e8f0;
-      font-size: 1.05rem;
-      line-height: 1.6;
-    }
-    
-    .answer-content p {
-      margin-top: 0;
-      margin-bottom: 16px;
-    }
-
-    .answer-content ul, .answer-content ol {
-      margin-top: 0;
-      margin-bottom: 16px;
-      padding-left: 24px;
-    }
-
-    .answer-content li {
-      margin-bottom: 8px;
-    }
-
-    .answer-content table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-bottom: 16px;
-      font-size: 0.95rem;
-    }
-
-    .answer-content th, .answer-content td {
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      padding: 12px 16px;
-      text-align: left;
-    }
-
-    .answer-content th {
-      background: rgba(148, 163, 184, 0.1);
-      font-weight: 600;
-      color: #f8fafc;
-    }
-
-    .answer-content tr:nth-child(even) {
-      background: rgba(255, 255, 255, 0.02);
-    }
-    
-    .answer-content strong {
-      color: #f8fafc;
-    }
+    .error { border: 1px solid rgba(248, 113, 113, 0.28); background: rgba(139, 0, 0, 0.14); }
+    .error h2 { margin: 0 0 10px; font-size: 1.15rem; color: #fee2e2; }
+    .error pre { margin: 0; white-space: pre-wrap; word-break: break-word; color: #fecaca; font-size: 0.95rem; }
 
     footer {
-      margin-top: 40px;
-      padding-top: 18px;
-      border-top: 1px solid rgba(226, 232, 240, 0.08);
-      color: #94a3b8;
-      font-size: 0.92rem;
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 14px;
-      border-radius: 999px;
-      background: rgba(14, 165, 233, 0.12);
-      color: #bae6fd;
-      font-size: 0.92rem;
-      border: 1px solid rgba(56, 189, 248, 0.18);
+      margin-top: 40px; padding-top: 16px; border-top: 1px solid rgba(226, 232, 240, 0.08);
+      color: var(--muted); font-size: 0.9rem; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     }
 
     @media (max-width: 640px) {
-      .hero {
-        text-align: center;
-      }
-
-      .button-row {
-        justify-content: stretch;
-      }
+      .button-row { justify-content: stretch; }
+      .dataset-bar { flex-direction: column; align-items: stretch; }
     }
   </style>
 </head>
 
 <body>
   <div class="page">
-    <section class="hero">
-      <div>
-        <h1>Data Agent</h1>
+    <header class="hero">
+      <h1>Data Agent</h1>
+      <p>Upload an Excel or CSV file and ask questions in plain English. The agent reads your data,
+        writes the SQL, and answers — your file stays in memory only, never saved to disk.</p>
+    </header>
+
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        {% for message in messages %}<div class="flash">{{ message }}</div>{% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% if has_dataset %}
+    <!-- Active dataset + replace/clear -->
+    <section class="dataset-bar">
+      <div class="meta">
+        <span class="label">Active dataset</span>
+        <span class="name">📄 {{ dataset_name }}</span>
+        <span class="tables">
+          {% for name, rows in tables.items() %}<strong>{{ name }}</strong> ({{ rows }} rows){% if not loop.last %} · {% endif %}{% endfor %}
+        </span>
+      </div>
+      <div class="dataset-actions">
+        <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+          <input type="file" name="file" accept=".xlsx,.xls,.csv" required />
+          <button type="submit" class="btn-secondary">Replace</button>
+        </form>
+        <form method="post" action="{{ url_for('clear') }}">
+          <button type="submit" class="btn-secondary">Clear</button>
+        </form>
       </div>
     </section>
 
+    <!-- Question -->
     <section class="card">
-      <form method="post">
+      <form id="ask-form">
         <div class="form-group">
-          <label for="question">Ask a question</label>
+          <label for="question">Ask a question about your data</label>
           <textarea id="question" name="question"
-            placeholder="Example: How many invoices were created in 2010?">{{ question }}</textarea>
+            placeholder="Example: What are the total sales by region?">{{ question }}</textarea>
         </div>
-
         <div class="button-row">
-          <span class="hint">Write your question naturally. The agent handles the SQL work.</span>
-          <button type="submit">Ask SQL Agent</button>
+          <span class="hint">Write your question naturally — the agent handles the SQL.</span>
+          <button type="submit" id="ask-btn">Ask SQL Agent</button>
         </div>
-
+        {% if sample_questions %}
         <div class="samples">
-          {% for sample in sample_questions %}
-          <div class="sample-chip">{{ sample }}</div>
-          {% endfor %}
+          {% for sample in sample_questions %}<div class="sample-chip">{{ sample }}</div>{% endfor %}
         </div>
+        {% endif %}
       </form>
     </section>
 
-    <section class="panel">
-      {% if error %}
-      <div class="panel-box error">
+    <!-- Results: thinking (prominent, top) then structured answer. JS-driven. -->
+    <section class="results" id="stream-panel" style="display:none;">
+      <div class="panel-box thinking" id="trace-box">
+        <div class="trace-head">
+          <span class="spinner" id="trace-spinner"></span>
+          <span id="trace-title">Thinking…</span>
+        </div>
+        <div class="trace" id="trace"></div>
+      </div>
+      <div class="panel-box answer" id="stream-answer-box" style="display:none;">
+        <h2>✅ Answer</h2>
+        <div class="answer-content" id="stream-answer"></div>
+      </div>
+      <div class="panel-box error" id="stream-error-box" style="display:none;">
         <h2>Something went wrong</h2>
-        <pre>{{ error }}</pre>
+        <pre id="stream-error"></pre>
       </div>
-      {% endif %}
-
-      {% if answer %}
-      <div class="panel-box answer">
-        <h2>Answer</h2>
-        <div class="answer-content">{{ answer | safe }}</div>
-      </div>
-      {% endif %}
     </section>
 
+    <!-- No-JS fallback -->
+    <noscript>
+      <section class="results">
+        {% if error %}<div class="panel-box error"><h2>Something went wrong</h2><pre>{{ error }}</pre></div>{% endif %}
+        {% if answer %}<div class="panel-box answer"><h2>Answer</h2><div class="answer-content">{{ answer | safe }}</div></div>{% endif %}
+      </section>
+    </noscript>
+
+    {% else %}
+    <!-- Empty state: upload first -->
+    <section class="empty">
+      <div class="icon">⬆️</div>
+      <h2>Upload your data to begin</h2>
+      <p>Excel (.xlsx, .xls) or CSV — every sheet becomes a queryable table.</p>
+      <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data"
+        style="justify-content:center;">
+        <input type="file" name="file" accept=".xlsx,.xls,.csv" required />
+        <button type="submit">Upload &amp; analyze</button>
+      </form>
+    </section>
+    {% endif %}
+
     <footer>
-      <div>Simple SQL question interface for the Chinook sample database.</div>
-      <div class="badge">Tip: start with a short business question.</div>
+      <div>Text-to-SQL over your own spreadsheets. In-memory only — nothing is written to disk.</div>
+      <div>Powered by LangGraph · DuckDB · Gemini</div>
     </footer>
   </div>
+
+  <script>
+    (function () {
+      const form = document.getElementById('ask-form');
+      if (!form) return;  // empty state -> no question form
+
+      const btn = document.getElementById('ask-btn');
+      const textarea = document.getElementById('question');
+      const panel = document.getElementById('stream-panel');
+      const trace = document.getElementById('trace');
+      const traceTitle = document.getElementById('trace-title');
+      const spinner = document.getElementById('trace-spinner');
+      const answerBox = document.getElementById('stream-answer-box');
+      const answerEl = document.getElementById('stream-answer');
+      const errorBox = document.getElementById('stream-error-box');
+      const errorEl = document.getElementById('stream-error');
+
+      document.querySelectorAll('.sample-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          textarea.value = chip.textContent.trim();
+          textarea.focus();
+        });
+      });
+
+      function escapeHtml(s) {
+        const d = document.createElement('div');
+        d.textContent = s == null ? '' : String(s);
+        return d.innerHTML;
+      }
+
+      function addStep(ev) {
+        const step = document.createElement('div');
+        step.className = 'step';
+        const label = document.createElement('div');
+        label.className = 'step-label';
+        label.innerHTML = '<span class="dot"></span>' + escapeHtml(ev.label || ev.node || 'Working');
+        step.appendChild(label);
+        if (ev.sql) {
+          const pre = document.createElement('pre');
+          pre.textContent = ev.sql;
+          step.appendChild(pre);
+        }
+        if (ev.detail) {
+          const d = document.createElement('div');
+          d.className = 'detail';
+          d.textContent = ev.detail;
+          step.appendChild(d);
+        }
+        trace.appendChild(step);
+      }
+
+      function finish() {
+        spinner.style.display = 'none';
+        traceTitle.textContent = 'Done';
+        btn.disabled = false;
+      }
+
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const question = textarea.value.trim();
+        if (!question) { textarea.focus(); return; }
+
+        // Reset + reveal the results panel, and bring the thinking trace to the front.
+        panel.style.display = 'grid';
+        trace.innerHTML = '';
+        spinner.style.display = 'inline-block';
+        traceTitle.textContent = 'Thinking…';
+        answerBox.style.display = 'none';
+        answerEl.innerHTML = '';
+        answerEl.classList.remove('answer-stream');
+        errorBox.style.display = 'none';
+        errorEl.textContent = '';
+        btn.disabled = true;
+        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+        let streamedText = '';
+
+        try {
+          const resp = await fetch("{{ url_for('ask') }}", {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ question: question })
+          });
+          if (!resp.ok || !resp.body) throw new Error('Request failed (' + resp.status + ')');
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let nl;
+            while ((nl = buffer.indexOf('\n')) >= 0) {
+              const line = buffer.slice(0, nl).trim();
+              buffer = buffer.slice(nl + 1);
+              if (!line) continue;
+              const ev = JSON.parse(line);
+
+              if (ev.type === 'step') {
+                addStep(ev);
+              } else if (ev.type === 'token') {
+                streamedText += ev.text;
+                answerBox.style.display = 'block';
+                answerEl.classList.add('answer-stream');
+                answerEl.textContent = streamedText;
+              } else if (ev.type === 'final') {
+                answerBox.style.display = 'block';
+                answerEl.classList.remove('answer-stream');
+                answerEl.innerHTML = ev.html || escapeHtml(streamedText);
+              } else if (ev.type === 'error') {
+                errorBox.style.display = 'block';
+                errorEl.textContent = ev.message || 'Unknown error';
+              } else if (ev.type === 'done') {
+                finish();
+              }
+            }
+          }
+          finish();
+        } catch (err) {
+          errorBox.style.display = 'block';
+          errorEl.textContent = String(err);
+          finish();
+        }
+      });
+    })();
+  </script>
 </body>
 
 </html>

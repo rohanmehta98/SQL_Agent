@@ -24,3 +24,8 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Uploaded datasets and generated DuckDB files
+uploads/
+*.duckdb
+*.duckdb.wal
