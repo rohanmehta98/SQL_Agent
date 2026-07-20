@@ -29,7 +29,7 @@ def main():
         with open(args.file, "rb") as fh:
             data = fh.read()
 
-        engine, base, tables = ingest_bytes(data, os.path.basename(args.file))
+        engine, base, tables, _profile = ingest_bytes(data, os.path.basename(args.file))
         print(f"\nLoaded {os.path.basename(args.file)}: {tables}")
         print(f"Question: {args.query}\n")
         try:

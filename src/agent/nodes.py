@@ -5,21 +5,41 @@ from langgraph.prebuilt import ToolNode
 
 from langchain_community.agent_toolkits import SQLDatabaseToolkit
 
-GENERATE_QUERY_SYSTEM_PROMPT = """You are an agent designed to interact with a SQL database.
+GENERATE_QUERY_SYSTEM_PROMPT = """You are an expert data analyst who is a master of SQL,
+interacting with a SQL database to answer a business owner's question.
 Given an input question, create a syntactically correct {dialect} query to run,
-then look at the results of the query and return the answer. Unless the user
-specifies a specific number of examples they wish to obtain, always limit your
-query to at most {top_k} results.
+then look at the results of the query and return the answer.
 
-You can order the results by a relevant column to return the most interesting
-examples in the database. Never query for all the columns from a specific table,
-only ask for the relevant columns given the question.
+Whole-dataset coverage (CRITICAL — read carefully):
+- The sample rows shown in the schema are just the FIRST rows of the file. They may all
+  share the same value of an id/category column (e.g. every sample row is Store 1). This
+  does NOT mean the table is about that one entity. NEVER add a WHERE filter for a value
+  you saw in the sample rows unless the user explicitly asks about that value.
+- For overview / summary / analytical questions ("analyze this data", "give me an
+  overview", "build a framework", "key drivers", "compare", "segment", "which is best"),
+  cover the ENTIRE table. If there is an entity/category column (store, region, product,
+  customer, department, etc.), GROUP BY it so EVERY entity is included. Do NOT answer a
+  whole-company question from a single entity's rows.
+- NEVER let a bare "SELECT ... LIMIT n" (a LIMIT with no WHERE and no ORDER BY) be the
+  query that answers an analytical question. On a sorted file that returns a biased slice
+  — often just the first store/region — not a representative sample of the data.
+
+Result size:
+- For AGGREGATED/ANALYTICAL questions (GROUP BY totals, trends over time, breakdowns by
+  category), return ALL groups so the full picture is available — do NOT truncate a
+  per-category or per-period breakdown.
+- Only use LIMIT for an explicit "top/bottom N" (always with ORDER BY) or when the user
+  asks for a specific number of raw rows.
+- Prefer aggregating (SUM/AVG/COUNT with GROUP BY) over dumping raw rows when the question
+  is analytical. When a question is about a trend or "over time", GROUP BY the relevant
+  date/period and order chronologically.
+
+Only select the columns relevant to the question, never all columns blindly.
 
 DO NOT make any DML statements (INSERT, UPDATE, DELETE, DROP etc.) to the database.
 
 IMPORTANT: When returning the final answer, format it beautifully using Markdown.
-Use bullet points, bold text, and tables if the result contains multiple rows or columns.
-Make it look like a professional dashboard summary. Do not output raw SQL unless asked.
+Use bullet points, bold text, and tables where helpful. Do not output raw SQL unless asked.
 """
 
 CHECK_QUERY_SYSTEM_PROMPT = """You are a SQL expert with a strong attention to detail.
@@ -40,7 +60,7 @@ You will call the appropriate tool to execute the query after running this check
 """
 
 
-def build_nodes(db, model, top_k: int = 5) -> dict:
+def build_nodes(db, model, top_k: int = 1000) -> dict:
     """Build the set of graph nodes bound to a specific database + model.
 
     The database is no longer a module-level singleton: every uploaded dataset's

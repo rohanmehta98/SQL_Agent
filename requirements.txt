@@ -26,3 +26,10 @@ duckdb>=1.0.0
 duckdb-engine>=0.13.0
 pandas>=2.0.0
 openpyxl>=3.1.0
+
+# Analytics engine: profiling, forecasting (Holt-Winters / trend), stats
+numpy>=1.24.0
+statsmodels>=0.14.0
+
+# Note: interactive charts are rendered client-side with a vendored, offline
+# copy of Apache ECharts at static/vendor/echarts.min.js (no CDN required).

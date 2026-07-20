@@ -22,6 +22,8 @@ import pandas as pd
 from sqlalchemy import create_engine
 from sqlalchemy.pool import QueuePool
 
+from src.core import analytics
+
 # Accepted spreadsheet extensions.
 ALLOWED_EXTENSIONS = {".xlsx", ".xls", ".csv"}
 
@@ -91,6 +93,11 @@ def _clean_dataframe(raw: pd.DataFrame) -> pd.DataFrame | None:
         if not newly_nan.any():
             data[col] = coerced
 
+    # Detect real date columns (text like "2023-01-15") and give them proper
+    # datetime types, so DuckDB gets DATE/TIMESTAMP columns and forecasting can
+    # find a time axis.
+    data = analytics.coerce_datetime_columns(data)
+
     return data
 
 
@@ -133,11 +140,12 @@ def ingest_bytes(data: bytes, filename: str):
         filename: Original client filename (drives extension + table naming).
 
     Returns:
-        (engine, base, tables) where ``engine`` is a SQLAlchemy engine to hand
-        to ``SQLDatabase(engine)`` (its pool gives each thread a private cursor
-        for concurrent queries), ``base`` is the DuckDB connection that owns the
-        in-memory database and must be closed to free the data, and ``tables``
-        maps each created table name to its row count.
+        (engine, base, tables, profile) where ``engine`` is a SQLAlchemy engine
+        to hand to ``SQLDatabase(engine)`` (its pool gives each thread a private
+        cursor for concurrent queries), ``base`` is the DuckDB connection that
+        owns the in-memory database and must be closed to free the data,
+        ``tables`` maps each created table name to its row count, and ``profile``
+        is the data-quality report (health score + per-column stats + issues).
 
     Raises:
         ValueError: On unsupported file types or when no rows were found.
@@ -153,6 +161,9 @@ def ingest_bytes(data: bytes, filename: str):
         raise ValueError(
             "No usable data found in the file (all sheets were empty)."
         )
+
+    # Data-quality report is computed from the cleaned frames before load.
+    profile = analytics.profile_dataset(frames)
 
     # One base connection owns the in-memory database and holds the data.
     base = duckdb.connect(":memory:")
@@ -177,4 +188,4 @@ def ingest_bytes(data: bytes, filename: str):
         base.close()
         raise
 
-    return engine, base, tables
+    return engine, base, tables, profile

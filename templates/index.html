@@ -4,421 +4,757 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Data Agent</title>
+  <title>Data Analyst — AI over your spreadsheets</title>
+  <script>
+    // Apply saved theme before paint to avoid a flash of the wrong theme.
+    (function () { try { document.documentElement.setAttribute('data-theme', localStorage.getItem('da-theme') || 'dark'); } catch (e) { document.documentElement.setAttribute('data-theme', 'dark'); } })();
+  </script>
+  <script src="{{ url_for('static', filename='vendor/echarts.min.js') }}"></script>
   <style>
     :root {
-      color-scheme: dark;
-      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      --bg-card: rgba(15, 23, 42, 0.9);
-      --border: rgba(148, 163, 184, 0.16);
-      --text: #e2e8f0;
-      --muted: #94a3b8;
+      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
       --accent: #60a5fa;
       --accent-2: #22c55e;
+      --shadow: 0 18px 40px rgba(2, 6, 23, 0.45);
+    }
+    /* ---------- dark theme (default) ---------- */
+    :root, :root[data-theme="dark"] {
+      color-scheme: dark;
+      --page-bg:
+        radial-gradient(1000px 500px at 8% -5%, rgba(59, 130, 246, 0.16), transparent 55%),
+        radial-gradient(900px 500px at 100% 0%, rgba(34, 197, 94, 0.12), transparent 55%),
+        linear-gradient(180deg, #020617 0%, #0a1122 100%);
+      --card: rgba(17, 25, 44, 0.86);
+      --card-solid: #0e1730;
+      --bar-bg: rgba(9, 14, 30, 0.82);
+      --inset: rgba(2, 6, 23, 0.6);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #e2e8f0; --ink: #f8fafc; --muted: #94a3b8; --secondary: #cbd5e1;
+      --th-bg: #101a30;
+      --code: #bae6fd;
+    }
+    /* ---------- light theme ---------- */
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --page-bg:
+        radial-gradient(1000px 520px at 6% -8%, rgba(37, 99, 235, 0.12), transparent 55%),
+        radial-gradient(900px 520px at 100% 0%, rgba(22, 163, 74, 0.1), transparent 55%),
+        linear-gradient(180deg, #f7f8fc 0%, #eef1f7 100%);
+      --card: #ffffff;
+      --card-solid: #ffffff;
+      --bar-bg: rgba(255, 255, 255, 0.9);
+      --inset: #f1f5f9;
+      --border: rgba(15, 23, 42, 0.1);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --text: #334155; --ink: #0f172a; --muted: #64748b; --secondary: #475569;
+      --th-bg: #f1f5f9;
+      --code: #0369a1;
+      --accent: #2563eb; --accent-2: #16a34a;
+      --shadow: 0 14px 34px rgba(15, 23, 42, 0.1);
     }
 
     * { box-sizing: border-box; }
-
     body {
-      margin: 0;
-      min-height: 100vh;
-      color: var(--text);
-      background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.2), transparent 28%),
-        radial-gradient(circle at bottom right, rgba(34, 197, 94, 0.16), transparent 30%),
-        linear-gradient(180deg, #020617 0%, #111827 100%);
+      margin: 0; min-height: 100vh; color: var(--text); background: var(--page-bg); background-attachment: fixed;
+      transition: background-color .25s ease, color .25s ease;
     }
+    ::selection { background: rgba(96, 165, 250, 0.35); }
+    .page { max-width: 1120px; margin: 0 auto; padding: 28px 22px 80px; }
 
-    .page { max-width: 920px; margin: 0 auto; padding: 32px 22px 64px; }
+    /* views */
+    .view { display: none; }
+    .view.active { display: block; animation: fade .25s ease; }
+    @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
-    /* --- hero (compact) --- */
-    .hero { margin-bottom: 22px; }
-    .hero h1 { margin: 0; font-size: clamp(2rem, 4vw, 3rem); line-height: 1; }
-    .hero p { margin: 10px 0 0; max-width: 720px; color: #cbd5e1; font-size: 1.02rem; }
+    /* --- hero --- */
+    .hero { margin-bottom: 18px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+    .hero .brand { display: flex; align-items: center; gap: 13px; }
+    .hero .logo { width: 44px; height: 44px; border-radius: 13px; flex: none; display: grid; place-items: center; font-size: 1.45rem; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; box-shadow: 0 8px 22px rgba(96, 165, 250, 0.28); }
+    .hero h1 { margin: 0; font-size: clamp(1.7rem, 3.4vw, 2.4rem); line-height: 1.05; color: var(--ink); letter-spacing: -0.01em; }
+    .hero .tag { font-size: 0.82rem; color: var(--accent); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+    .hero p { margin: 10px 0 0; max-width: 780px; color: var(--secondary); font-size: 1.0rem; line-height: 1.55; }
 
-    /* --- flash --- */
-    .flash {
-      margin-bottom: 16px; padding: 13px 18px; border-radius: 14px;
-      background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(34, 197, 94, 0.28);
-      color: #dcfce7; font-size: 0.95rem;
-    }
+    .flash { margin-bottom: 14px; padding: 12px 18px; border-radius: 13px; background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.26); color: var(--ink); font-size: 0.93rem; }
 
-    .card {
-      background: var(--bg-card); border: 1px solid var(--border);
-      border-radius: 22px; padding: 26px;
-    }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 22px; box-shadow: var(--shadow); }
 
-    /* --- empty state upload --- */
-    .empty {
-      text-align: center; padding: 44px 26px;
-      border: 1.5px dashed rgba(96, 165, 250, 0.4); border-radius: 22px;
-      background: rgba(15, 23, 42, 0.6);
-    }
-    .empty .icon { font-size: 2.4rem; }
-    .empty h2 { margin: 12px 0 6px; font-size: 1.5rem; color: #f8fafc; }
-    .empty p { margin: 0 0 22px; color: var(--muted); }
+    /* theme toggle */
+    .theme-toggle { background: var(--card); border: 1px solid var(--border-strong); color: var(--secondary); border-radius: 11px; padding: 9px 13px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+    .theme-toggle:hover { transform: none; box-shadow: none; background: var(--inset); color: var(--ink); }
+
+    /* --- empty state --- */
+    .empty { text-align: center; padding: 52px 26px; border: 1.5px dashed rgba(96, 165, 250, 0.4); border-radius: 22px; background: var(--card); }
+    .empty .icon { font-size: 2.6rem; } .empty h2 { margin: 12px 0 6px; font-size: 1.5rem; color: var(--ink); } .empty p { margin: 0 0 22px; color: var(--muted); }
 
     /* --- dataset bar --- */
-    .dataset-bar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 14px; padding: 16px 20px; margin-bottom: 20px; border-radius: 18px;
-      background: var(--bg-card); border: 1px solid var(--border);
-    }
-    .dataset-bar .meta { display: grid; gap: 4px; }
-    .dataset-bar .label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); }
-    .dataset-bar .name { font-size: 1.05rem; font-weight: 700; color: #f8fafc; }
-    .dataset-bar .tables { font-size: 0.88rem; color: #cbd5e1; }
+    .dataset-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 18px; margin-bottom: 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow); }
+    .dataset-bar .meta { display: grid; gap: 3px; }
+    .dataset-bar .label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); }
+    .dataset-bar .name { font-size: 1.0rem; font-weight: 700; color: var(--ink); }
+    .dataset-bar .tables { font-size: 0.84rem; color: var(--secondary); }
     .dataset-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
+    .health-chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; cursor: pointer; user-select: none; border: 1px solid transparent; }
+    .health-chip .hdot { width: 9px; height: 9px; border-radius: 50%; }
+    .h-good { background: rgba(12,163,12,0.14); border-color: rgba(12,163,12,0.4); color: #16a34a; } .h-good .hdot { background: #0ca30c; }
+    .h-ok { background: rgba(57,135,229,0.14); border-color: rgba(57,135,229,0.4); color: #2563eb; } .h-ok .hdot { background: #3987e5; }
+    .h-fair { background: rgba(250,178,25,0.16); border-color: rgba(250,178,25,0.42); color: #b45309; } .h-fair .hdot { background: #fab219; }
+    .h-bad { background: rgba(208,59,59,0.16); border-color: rgba(208,59,59,0.42); color: #dc2626; } .h-bad .hdot { background: #d03b3b; }
+
+    .quality-panel { margin-bottom: 14px; }
+    .quality-panel summary { cursor: pointer; padding: 12px 18px; border-radius: 14px; list-style: none; background: var(--card); border: 1px solid var(--border); color: var(--secondary); font-size: 0.9rem; font-weight: 600; }
+    .quality-panel summary::-webkit-details-marker { display: none; }
+    .quality-panel[open] summary { border-radius: 14px 14px 0 0; }
+    .quality-body { padding: 16px 18px; border: 1px solid var(--border); border-top: none; border-radius: 0 0 14px 14px; background: var(--inset); }
+    .issue { display: flex; gap: 9px; align-items: baseline; padding: 5px 0; font-size: 0.9rem; }
+    .issue .sev { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; padding: 1px 7px; border-radius: 6px; flex: none; }
+    .sev-warn { background: rgba(250,178,25,0.18); color: #b45309; } .sev-info { background: rgba(57,135,229,0.16); color: #2563eb; }
+    .quality-tables { margin-top: 12px; display: grid; gap: 8px; } .qtable { font-size: 0.85rem; color: var(--secondary); } .qtable .cols { color: var(--muted); }
+
     .upload-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input[type="file"] { color: var(--secondary); font-size: 0.88rem; max-width: 100%; }
+    input[type="file"]::file-selector-button { border: none; border-radius: 10px; padding: 8px 14px; margin-right: 10px; background: rgba(96, 165, 250, 0.16); color: var(--accent); font-weight: 600; cursor: pointer; }
 
-    input[type="file"] { color: #cbd5e1; font-size: 0.9rem; max-width: 100%; }
-    input[type="file"]::file-selector-button {
-      border: none; border-radius: 11px; padding: 9px 15px; margin-right: 11px;
-      background: rgba(96, 165, 250, 0.16); color: #bae6fd; font-weight: 600; cursor: pointer;
-    }
-
-    button {
-      border: none; border-radius: 13px; padding: 13px 22px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      color: #020617; font-size: 0.98rem; font-weight: 700; cursor: pointer;
-      transition: transform 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
-    }
-    button:hover { transform: translateY(-1px); box-shadow: 0 14px 30px rgba(34, 197, 94, 0.2); }
+    button { border: none; border-radius: 12px; padding: 12px 22px; font-family: inherit; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-size: 0.96rem; font-weight: 700; cursor: pointer; transition: transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease; }
+    button:hover { transform: translateY(-1px); box-shadow: 0 12px 26px rgba(34, 197, 94, 0.2); }
     button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
-    .btn-secondary {
-      background: rgba(255, 255, 255, 0.06); color: var(--text);
-      border: 1px solid rgba(148, 163, 184, 0.2); font-weight: 600; padding: 11px 16px; font-size: 0.9rem;
-    }
-    .btn-secondary:hover { box-shadow: none; transform: none; background: rgba(255, 255, 255, 0.1); }
+    .btn-secondary { background: var(--card); color: var(--text); border: 1px solid var(--border-strong); font-weight: 600; padding: 10px 15px; font-size: 0.88rem; }
+    .btn-secondary:hover { box-shadow: none; transform: none; background: var(--inset); }
+    .btn-ghost { background: transparent; color: var(--secondary); border: 1px solid var(--border); font-weight: 600; padding: 7px 13px; font-size: 0.8rem; border-radius: 10px; }
+    .btn-ghost:hover { background: var(--inset); box-shadow: none; transform: none; color: var(--ink); }
 
-    /* --- question card --- */
-    .form-group label {
-      display: block; margin-bottom: 10px; font-weight: 600; color: #f8fafc;
-    }
-    textarea {
-      width: 100%; min-height: 120px; padding: 16px 18px; border-radius: 16px;
-      border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(15, 23, 42, 0.88);
-      color: var(--text); font-size: 1rem; line-height: 1.6; resize: vertical;
-    }
-    textarea::placeholder { color: rgba(226, 232, 240, 0.5); }
+    /* --- composer (ask view) --- */
+    .composer .form-group label { display: block; margin-bottom: 9px; font-weight: 600; color: var(--ink); }
+    textarea { width: 100%; min-height: 96px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--border-strong); background: var(--inset); color: var(--text); font-size: 1rem; line-height: 1.55; resize: vertical; font-family: inherit; transition: border-color 140ms ease, box-shadow 140ms ease; }
+    textarea:focus { outline: none; border-color: rgba(96, 165, 250, 0.6); box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.15); }
+    textarea::placeholder { color: var(--muted); }
+    .button-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; margin-top: 13px; }
+    .button-row .left { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .hint { color: var(--muted); font-size: 0.88rem; }
+    .samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-top: 16px; }
+    .sample-chip { padding: 11px 14px; border-radius: 13px; background: var(--inset); border: 1px solid var(--border); color: var(--text); font-size: 0.9rem; cursor: pointer; transition: background 140ms ease, border-color 140ms ease, transform 140ms ease; }
+    .sample-chip:hover { border-color: rgba(96, 165, 250, 0.4); transform: translateY(-1px); }
 
-    .button-row {
-      display: flex; flex-wrap: wrap; justify-content: space-between;
-      gap: 12px; align-items: center; margin-top: 14px;
-    }
-    .hint { color: var(--muted); font-size: 0.92rem; }
+    /* --- results view appbar (opaque; no overlap) --- */
+    .appbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin: -28px -22px 20px; background: var(--bar-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); }
+    .appbar .home-btn { display: flex; align-items: center; gap: 9px; cursor: pointer; background: none; padding: 4px; box-shadow: none; }
+    .appbar .home-btn:hover { transform: none; box-shadow: none; }
+    .appbar .logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-size: 1.05rem; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
+    .appbar .ds { display: grid; gap: 1px; line-height: 1.15; }
+    .appbar .ds .t { font-size: 0.9rem; font-weight: 700; color: var(--ink); }
+    .appbar .ds .s { font-size: 0.72rem; color: var(--muted); }
+    .appbar .follow { display: flex; gap: 8px; align-items: center; flex: 1; min-width: 240px; }
+    .appbar .follow input { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 11px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); font-size: 0.92rem; font-family: inherit; }
+    .appbar .follow input:focus { outline: none; border-color: rgba(96, 165, 250, 0.6); box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.12); }
+    .appbar .follow button { padding: 10px 18px; font-size: 0.9rem; }
+    .appbar .spacer { flex: 1; }
 
-    .samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 20px; }
-    .sample-chip {
-      padding: 12px 15px; border-radius: 14px; background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(148, 163, 184, 0.12); color: var(--text); font-size: 0.92rem;
-      cursor: pointer; transition: background 140ms ease, border-color 140ms ease;
-    }
-    .sample-chip:hover { background: rgba(96, 165, 250, 0.12); border-color: rgba(96, 165, 250, 0.3); }
+    /* --- conversation --- */
+    .conversation { display: grid; gap: 26px; }
+    .turn { display: grid; gap: 12px; animation: rise 260ms ease; }
+    @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    .q-row { display: flex; gap: 12px; align-items: flex-start; justify-content: flex-end; }
+    .q-bubble { background: linear-gradient(135deg, rgba(96,165,250,0.2), rgba(34,197,94,0.14)); border: 1px solid rgba(96,165,250,0.28); color: var(--ink); font-weight: 600; padding: 12px 16px; border-radius: 16px 16px 4px 16px; max-width: 80%; font-size: 0.98rem; line-height: 1.45; }
+    .q-avatar, .a-avatar { width: 34px; height: 34px; border-radius: 10px; flex: none; display: grid; place-items: center; font-size: 1.05rem; }
+    .q-avatar { background: rgba(96,165,250,0.16); order: 2; }
+    .a-row { display: flex; gap: 12px; align-items: flex-start; }
+    .a-avatar { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
+    .a-body { flex: 1; min-width: 0; display: grid; gap: 14px; }
 
-    /* --- results panel (thinking + answer) --- */
-    .results { margin-top: 22px; display: grid; gap: 16px; }
+    .panel-box { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 20px; box-shadow: var(--shadow); }
+    .panel-title { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; font-size: 1.03rem; color: var(--ink); font-weight: 700; }
+    .panel-title .sub { margin-left: auto; font-size: 0.8rem; color: var(--muted); font-weight: 500; }
 
-    .panel-box {
-      background: var(--bg-card); border: 1px solid var(--border);
-      border-radius: 20px; padding: 22px;
-    }
-
-    /* thinking box, made prominent */
-    .thinking {
-      border: 1px solid rgba(96, 165, 250, 0.32);
-      background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.14), transparent 42%), var(--bg-card);
-    }
-    .trace-head { display: flex; align-items: center; gap: 11px; margin-bottom: 14px; color: #f8fafc; font-weight: 700; font-size: 1.05rem; }
-    .spinner {
-      width: 16px; height: 16px; border: 2px solid rgba(148, 163, 184, 0.3);
-      border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite;
-    }
+    .thinking { border: 1px solid rgba(96, 165, 250, 0.28); padding: 0; }
+    .thinking > summary { list-style: none; cursor: pointer; padding: 15px 20px; }
+    .thinking > summary::-webkit-details-marker { display: none; }
+    .trace-head { display: flex; align-items: center; gap: 11px; color: var(--ink); font-weight: 700; font-size: 0.98rem; }
+    .trace-head .chev { margin-left: auto; color: var(--muted); font-size: 0.8rem; transition: transform 160ms ease; }
+    .thinking[open] .trace-head .chev { transform: rotate(180deg); }
+    .spinner { width: 15px; height: 15px; border: 2px solid rgba(148, 163, 184, 0.3); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
-
-    .trace { display: grid; gap: 9px; }
-    .step {
-      display: grid; gap: 8px; padding: 12px 15px; border-radius: 12px;
-      background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(148, 163, 184, 0.12);
-      animation: fadein 220ms ease;
-    }
+    .trace { display: grid; gap: 8px; padding: 0 20px 18px; }
+    .step { display: grid; gap: 8px; padding: 11px 14px; border-radius: 11px; background: var(--inset); border: 1px solid var(--border); animation: fadein 220ms ease; }
     @keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-    .step .step-label { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 0.95rem; font-weight: 600; }
+    .step .step-label { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 0.92rem; font-weight: 600; }
     .step .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-2); flex: none; }
-    .step pre {
-      margin: 0; padding: 12px 14px; border-radius: 11px; background: rgba(2, 6, 23, 0.7);
-      border: 1px solid rgba(56, 189, 248, 0.18); overflow-x: auto; color: #bae6fd;
-      font-family: 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace; font-size: 0.86rem; line-height: 1.5;
-    }
-    .step .detail { color: var(--muted); font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; }
+    .step pre { margin: 0; padding: 11px 13px; border-radius: 10px; background: var(--inset); border: 1px solid var(--border-strong); overflow-x: auto; color: var(--code); font-family: 'Cascadia Code','SF Mono',Menlo,Consolas,monospace; font-size: 0.82rem; line-height: 1.5; }
+    .step .detail { color: var(--muted); font-size: 0.82rem; white-space: pre-wrap; word-break: break-word; }
 
-    /* answer box, structured */
-    .answer {
-      border: 1px solid rgba(34, 197, 94, 0.26);
-      background: radial-gradient(circle at top left, rgba(34, 197, 94, 0.1), transparent 40%), var(--bg-card);
-    }
-    .answer h2 { margin: 0 0 14px; font-size: 1.3rem; color: #f8fafc; display: flex; align-items: center; gap: 9px; }
-    .answer-stream { white-space: pre-wrap; word-break: break-word; color: var(--text); font-size: 1.02rem; line-height: 1.6; }
+    .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 13px; }
+    .kpi { padding: 17px 18px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); display: grid; gap: 6px; box-shadow: var(--shadow); }
+    .kpi .k-label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+    .kpi .k-value { font-size: 1.65rem; font-weight: 700; color: var(--ink); line-height: 1.1; }
 
-    .answer-content { color: var(--text); font-size: 1.03rem; line-height: 1.65; }
-    .answer-content > *:first-child { margin-top: 0; }
-    .answer-content > *:last-child { margin-bottom: 0; }
-    .answer-content h1, .answer-content h2, .answer-content h3 { color: #f8fafc; margin: 20px 0 10px; }
-    .answer-content p { margin: 0 0 14px; }
-    .answer-content ul, .answer-content ol { margin: 0 0 14px; padding-left: 22px; }
-    .answer-content li { margin-bottom: 6px; }
-    .answer-content strong { color: #f8fafc; }
-    .answer-content code {
-      background: rgba(2, 6, 23, 0.6); border: 1px solid rgba(148, 163, 184, 0.16);
-      border-radius: 6px; padding: 1px 6px; font-size: 0.9em; color: #bae6fd;
-    }
-    .answer-content table { width: 100%; border-collapse: collapse; margin: 4px 0 16px; font-size: 0.95rem; display: block; overflow-x: auto; }
-    .answer-content th, .answer-content td { border: 1px solid rgba(148, 163, 184, 0.2); padding: 11px 15px; text-align: left; white-space: nowrap; }
-    .answer-content th { background: rgba(148, 163, 184, 0.1); font-weight: 600; color: #f8fafc; }
-    .answer-content tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
+    .answer { border: 1px solid rgba(34, 197, 94, 0.22); }
+    .answer .headline { font-size: 1.12rem; font-weight: 700; color: var(--ink); margin: 0 0 10px; line-height: 1.4; }
+    .answer-content { color: var(--text); font-size: 1.0rem; line-height: 1.65; }
+    .answer-content > *:first-child { margin-top: 0; } .answer-content > *:last-child { margin-bottom: 0; }
+    .answer-content h1, .answer-content h2, .answer-content h3 { color: var(--ink); margin: 18px 0 10px; font-size: 1.1rem; }
+    .answer-content p { margin: 0 0 12px; }
+    .answer-content ul, .answer-content ol { margin: 0 0 12px; padding-left: 22px; } .answer-content li { margin-bottom: 5px; }
+    .answer-content strong { color: var(--ink); }
+    .answer-content code { background: var(--inset); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-size: 0.9em; color: var(--code); }
+    .answer-content table { width: 100%; border-collapse: collapse; margin: 4px 0 14px; font-size: 0.92rem; display: block; overflow-x: auto; }
+    .answer-content th, .answer-content td { border: 1px solid var(--border-strong); padding: 9px 13px; text-align: left; white-space: nowrap; }
+    .answer-content th { background: var(--th-bg); font-weight: 600; color: var(--ink); }
 
-    .error { border: 1px solid rgba(248, 113, 113, 0.28); background: rgba(139, 0, 0, 0.14); }
-    .error h2 { margin: 0 0 10px; font-size: 1.15rem; color: #fee2e2; }
-    .error pre { margin: 0; white-space: pre-wrap; word-break: break-word; color: #fecaca; font-size: 0.95rem; }
+    .chart-canvas { width: 100%; height: 360px; }
+    .chart-rationale { margin-top: 8px; color: var(--muted); font-size: 0.85rem; }
 
-    footer {
-      margin-top: 40px; padding-top: 16px; border-top: 1px solid rgba(226, 232, 240, 0.08);
-      color: var(--muted); font-size: 0.9rem; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    .forecast { border: 1px solid rgba(217, 89, 38, 0.26); }
+    .forecast .fc-summary { margin: 0 0 12px; color: var(--secondary); font-size: 0.96rem; line-height: 1.5; }
+    .fc-method { display: inline-flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 0.8rem; color: var(--muted); flex-wrap: wrap; }
+    .fc-badge { font-size: 0.72rem; padding: 2px 9px; border-radius: 999px; background: rgba(217,89,38,0.16); color: #ea580c; font-weight: 600; }
+
+    .recos { border: 1px solid rgba(147, 133, 233, 0.28); }
+    .reco { display: flex; gap: 13px; padding: 12px 0; border-bottom: 1px solid var(--border); } .reco:last-child { border-bottom: none; }
+    .reco .r-icon { font-size: 1.1rem; flex: none; color: #8b5cf6; }
+    .reco .r-title { font-weight: 700; color: var(--ink); margin-bottom: 3px; }
+    .reco .r-detail { color: var(--secondary); font-size: 0.92rem; line-height: 1.5; }
+
+    .table-scroll { overflow-x: auto; border-radius: 12px; border: 1px solid var(--border); max-height: 460px; }
+    table.data { width: 100%; border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+    table.data th, table.data td { padding: 9px 14px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border); }
+    table.data th { background: var(--th-bg); color: var(--ink); font-weight: 600; cursor: pointer; user-select: none; position: sticky; top: 0; }
+    table.data th:hover { filter: brightness(1.1); }
+    table.data th .arrow { color: var(--accent); margin-left: 5px; font-size: 0.75rem; }
+    table.data tr:nth-child(even) td { background: var(--inset); }
+    table.data td.num { text-align: right; }
+    .table-foot { margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; } .table-foot .rowinfo { color: var(--muted); font-size: 0.82rem; }
+
+    /* multi-section reports: one block per independent analysis.
+       min-width:0 stops a wide data table from blowing out the grid track. */
+    .t-sections { display: grid; gap: 24px; min-width: 0; }
+    .analysis-section { display: grid; gap: 14px; min-width: 0; }
+    .analysis-section > * { min-width: 0; }
+    .section-head { display: flex; align-items: center; gap: 11px; }
+    .section-head .s-num {
+      width: 27px; height: 27px; border-radius: 9px; flex: none; display: grid; place-items: center;
+      font-size: 0.8rem; font-weight: 700; color: #fff;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
     }
+    .section-head .s-title { font-size: 1.06rem; font-weight: 700; color: var(--ink); }
+
+    .turn-actions { display: flex; gap: 10px; justify-content: flex-end; }
+    .error { border: 1px solid rgba(248,113,113,0.28); background: rgba(220,38,38,0.08); }
+    .error h2 { margin: 0 0 10px; font-size: 1.1rem; color: #ef4444; } .error pre { margin: 0; white-space: pre-wrap; word-break: break-word; color: #ef4444; font-size: 0.92rem; }
+
+    footer { margin-top: 42px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.88rem; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
     @media (max-width: 640px) {
       .button-row { justify-content: stretch; }
-      .dataset-bar { flex-direction: column; align-items: stretch; }
+      .dataset-bar, .hero { flex-direction: column; align-items: stretch; }
+      .chart-canvas { height: 300px; }
+      .q-bubble { max-width: 100%; }
+      .appbar { margin: -28px -22px 16px; }
     }
   </style>
 </head>
 
-<body>
+<body data-palette-dark="#3987e5,#008300,#d55181,#c98500,#199e70,#d95926,#9085e9,#e66767"
+      data-palette-light="#2a78d6,#008300,#e87ba4,#eda100,#1baf7a,#eb6834,#4a3aa7,#e34948">
   <div class="page">
-    <header class="hero">
-      <h1>Data Agent</h1>
-      <p>Upload an Excel or CSV file and ask questions in plain English. The agent reads your data,
-        writes the SQL, and answers — your file stays in memory only, never saved to disk.</p>
-    </header>
-
-    {% with messages = get_flashed_messages() %}
-      {% if messages %}
-        {% for message in messages %}<div class="flash">{{ message }}</div>{% endfor %}
-      {% endif %}
-    {% endwith %}
 
     {% if has_dataset %}
-    <!-- Active dataset + replace/clear -->
-    <section class="dataset-bar">
-      <div class="meta">
-        <span class="label">Active dataset</span>
-        <span class="name">📄 {{ dataset_name }}</span>
-        <span class="tables">
-          {% for name, rows in tables.items() %}<strong>{{ name }}</strong> ({{ rows }} rows){% if not loop.last %} · {% endif %}{% endfor %}
-        </span>
-      </div>
-      <div class="dataset-actions">
-        <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
-          <input type="file" name="file" accept=".xlsx,.xls,.csv" required />
-          <button type="submit" class="btn-secondary">Replace</button>
-        </form>
-        <form method="post" action="{{ url_for('clear') }}">
-          <button type="submit" class="btn-secondary">Clear</button>
-        </form>
-      </div>
-    </section>
+    <!-- ============ ASK VIEW ============ -->
+    <section class="view active" id="ask-view">
+      <header class="hero">
+        <div class="brand">
+          <div class="logo">📊</div>
+          <div><div class="tag">AI Data Analyst</div><h1>Data Analyst</h1></div>
+        </div>
+        <button type="button" class="theme-toggle" data-theme-toggle></button>
+      </header>
+      <p style="margin:0 0 18px; max-width:780px; color:var(--secondary); line-height:1.55;">Ask anything in plain English. Your AI analyst writes the SQL,
+        finds the answer, and — when it helps — visualizes it, forecasts what's next, and recommends what to do. Follow-ups welcome; it remembers the conversation.</p>
 
-    <!-- Question -->
-    <section class="card">
-      <form id="ask-form">
-        <div class="form-group">
-          <label for="question">Ask a question about your data</label>
-          <textarea id="question" name="question"
-            placeholder="Example: What are the total sales by region?">{{ question }}</textarea>
-        </div>
-        <div class="button-row">
-          <span class="hint">Write your question naturally — the agent handles the SQL.</span>
-          <button type="submit" id="ask-btn">Ask SQL Agent</button>
-        </div>
-        {% if sample_questions %}
-        <div class="samples">
-          {% for sample in sample_questions %}<div class="sample-chip">{{ sample }}</div>{% endfor %}
-        </div>
-        {% endif %}
-      </form>
-    </section>
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}{% for message in messages %}<div class="flash">{{ message }}</div>{% endfor %}{% endif %}
+      {% endwith %}
 
-    <!-- Results: thinking (prominent, top) then structured answer. JS-driven. -->
-    <section class="results" id="stream-panel" style="display:none;">
-      <div class="panel-box thinking" id="trace-box">
-        <div class="trace-head">
-          <span class="spinner" id="trace-spinner"></span>
-          <span id="trace-title">Thinking…</span>
+      <section class="dataset-bar">
+        <div class="meta">
+          <span class="label">Active dataset</span>
+          <span class="name">📄 {{ dataset_name }}</span>
+          <span class="tables">{% for name, rows in tables.items() %}<strong>{{ name }}</strong> ({{ rows }} rows){% if not loop.last %} · {% endif %}{% endfor %}</span>
         </div>
-        <div class="trace" id="trace"></div>
-      </div>
-      <div class="panel-box answer" id="stream-answer-box" style="display:none;">
-        <h2>✅ Answer</h2>
-        <div class="answer-content" id="stream-answer"></div>
-      </div>
-      <div class="panel-box error" id="stream-error-box" style="display:none;">
-        <h2>Something went wrong</h2>
-        <pre id="stream-error"></pre>
-      </div>
-    </section>
-
-    <!-- No-JS fallback -->
-    <noscript>
-      <section class="results">
-        {% if error %}<div class="panel-box error"><h2>Something went wrong</h2><pre>{{ error }}</pre></div>{% endif %}
-        {% if answer %}<div class="panel-box answer"><h2>Answer</h2><div class="answer-content">{{ answer | safe }}</div></div>{% endif %}
+        <div class="dataset-actions">
+          {% if profile and profile.health_label %}{% set score = profile.health_score %}
+          <span class="health-chip {% if score >= 90 %}h-good{% elif score >= 75 %}h-ok{% elif score >= 55 %}h-fair{% else %}h-bad{% endif %}"
+                onclick="var d=document.getElementById('quality-details'); if(d){d.open=true; d.scrollIntoView({behavior:'smooth'});}">
+            <span class="hdot"></span> Data health: {{ profile.health_label }} ({{ score }}/100)
+          </span>{% endif %}
+          <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+            <input type="file" name="file" accept=".xlsx,.xls,.csv" required />
+            <button type="submit" class="btn-secondary">Replace</button>
+          </form>
+          <form method="post" action="{{ url_for('clear') }}"><button type="submit" class="btn-secondary">Clear</button></form>
+        </div>
       </section>
-    </noscript>
+
+      {% if profile and profile.tables %}
+      <details class="quality-panel" id="quality-details">
+        <summary>🩺 Data quality report — {{ profile.issues | length }} note(s)</summary>
+        <div class="quality-body">
+          {% if profile.issues %}{% for iss in profile.issues %}
+            <div class="issue"><span class="sev {% if iss.severity == 'warn' %}sev-warn{% else %}sev-info{% endif %}">{{ iss.severity }}</span>
+              <span>{% if iss.table %}<strong>{{ iss.table }}</strong>{% if iss.column %} · {{ iss.column }}{% endif %} — {% endif %}{{ iss.message }}</span></div>
+          {% endfor %}{% else %}
+            <div class="issue"><span class="sev sev-info">clean</span><span>No missing-value, duplicate, or outlier issues detected.</span></div>
+          {% endif %}
+          <div class="quality-tables">{% for tname, tprof in profile.tables.items() %}
+            <div class="qtable"><strong>{{ tname }}</strong> — {{ tprof.rows }} rows ·
+              <span class="cols">{{ tprof.columns | length }} cols{% if tprof.date_columns %} · 📅 {{ tprof.date_columns | join(', ') }}{% endif %}{% if tprof.numeric_columns %} · 🔢 {{ tprof.numeric_columns | join(', ') }}{% endif %}</span></div>
+          {% endfor %}</div>
+        </div>
+      </details>
+      {% endif %}
+
+      <section class="card composer">
+        <form id="ask-form">
+          <div class="form-group">
+            <label for="question">Ask your data analyst a question</label>
+            <textarea id="question" name="question" placeholder="Example: Show revenue by month and forecast the next quarter. Which region should I focus on?">{{ question }}</textarea>
+          </div>
+          <div class="button-row">
+            <div class="left"><span class="hint">Plain English — the analyst handles the SQL, charts, and forecasting.</span></div>
+            <div class="left"><button type="submit" id="ask-btn">Ask Agent</button></div>
+          </div>
+          {% if sample_questions %}
+          <div class="samples">{% for sample in sample_questions %}<div class="sample-chip">{{ sample }}</div>{% endfor %}</div>
+          {% endif %}
+        </form>
+      </section>
+
+      <footer>
+        <div>AI data analyst over your own spreadsheets. In-memory only — nothing is written to disk.</div>
+        <div>LangGraph · DuckDB · statsmodels · Gemini</div>
+      </footer>
+    </section>
+
+    <!-- ============ RESULTS VIEW ============ -->
+    <section class="view" id="results-view">
+      <header class="appbar">
+        <button type="button" class="home-btn" id="home-btn" title="Back to ask">
+          <span class="logo">📊</span>
+          <span class="ds"><span class="t">Data Analyst</span><span class="s">📄 {{ dataset_name }}</span></span>
+        </button>
+        <form class="follow" id="follow-form">
+          <input type="text" id="follow-input" placeholder="Ask a follow-up…  e.g. “now break that down by region”" autocomplete="off" />
+          <button type="submit" id="follow-btn">Ask</button>
+        </form>
+        <button type="button" class="btn-secondary" id="new-convo">New conversation</button>
+        <button type="button" class="theme-toggle" data-theme-toggle></button>
+      </header>
+      <div class="conversation" id="conversation"></div>
+    </section>
 
     {% else %}
-    <!-- Empty state: upload first -->
-    <section class="empty">
-      <div class="icon">⬆️</div>
-      <h2>Upload your data to begin</h2>
-      <p>Excel (.xlsx, .xls) or CSV — every sheet becomes a queryable table.</p>
-      <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data"
-        style="justify-content:center;">
-        <input type="file" name="file" accept=".xlsx,.xls,.csv" required />
-        <button type="submit">Upload &amp; analyze</button>
-      </form>
+    <section class="view active">
+      <header class="hero">
+        <div class="brand"><div class="logo">📊</div><div><div class="tag">AI Data Analyst</div><h1>Data Analyst</h1></div></div>
+        <button type="button" class="theme-toggle" data-theme-toggle></button>
+      </header>
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}{% for message in messages %}<div class="flash">{{ message }}</div>{% endfor %}{% endif %}
+      {% endwith %}
+      <section class="empty">
+        <div class="icon">⬆️</div>
+        <h2>Upload your data to begin</h2>
+        <p>Excel (.xlsx, .xls) or CSV — every sheet becomes a queryable table, checked for quality on the way in.</p>
+        <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data" style="justify-content:center;">
+          <input type="file" name="file" accept=".xlsx,.xls,.csv" required />
+          <button type="submit">Upload &amp; analyze</button>
+        </form>
+      </section>
     </section>
     {% endif %}
-
-    <footer>
-      <div>Text-to-SQL over your own spreadsheets. In-memory only — nothing is written to disk.</div>
-      <div>Powered by LangGraph · DuckDB · Gemini</div>
-    </footer>
   </div>
+
+  <!-- Turn template -->
+  <template id="turn-template">
+    <article class="turn">
+      <div class="q-row"><div class="q-avatar">🧑</div><div class="q-bubble"></div></div>
+      <div class="a-row">
+        <div class="a-avatar">📊</div>
+        <div class="a-body">
+          <details class="panel-box thinking t-trace" open>
+            <summary><div class="trace-head"><span class="spinner t-spinner"></span><span class="t-trace-title">Analyzing…</span><span class="chev">▾</span></div></summary>
+            <div class="trace t-trace-list"></div>
+          </details>
+          <div class="t-sections"></div>
+          <div class="turn-actions t-actions" style="display:none;"><button type="button" class="btn-ghost t-export">⬇ Export dashboard</button></div>
+          <div class="panel-box error t-error" style="display:none;"><h2>Something went wrong</h2><pre class="t-error-text"></pre></div>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <!-- One analysis block. A focused question renders exactly one of these (no heading);
+       a compound request renders one per planned section. -->
+  <template id="section-template">
+    <div class="analysis-section">
+      <div class="section-head s-head" style="display:none;"><span class="s-num"></span><span class="s-title"></span></div>
+      <div class="kpi-row s-kpi" style="display:none;"></div>
+      <div class="panel-box answer s-answer" style="display:none;">
+        <div class="headline s-headline" style="display:none;"></div>
+        <div class="answer-content s-answer-content"></div>
+      </div>
+      <div class="panel-box s-chart" style="display:none;">
+        <h3 class="panel-title">📈 <span class="s-chart-title">Chart</span><button type="button" class="btn-ghost s-chart-dl" style="margin-left:auto;">⬇ PNG</button></h3>
+        <div class="chart-canvas s-chart-canvas"></div>
+        <div class="chart-rationale s-chart-rationale"></div>
+      </div>
+      <div class="panel-box forecast s-forecast" style="display:none;">
+        <h3 class="panel-title">🔮 Forecast <button type="button" class="btn-ghost s-fc-dl" style="margin-left:auto;">⬇ PNG</button></h3>
+        <p class="fc-summary s-fc-summary"></p>
+        <div class="chart-canvas s-fc-canvas"></div>
+        <div class="fc-method s-fc-method"></div>
+      </div>
+      <div class="panel-box recos s-recos" style="display:none;">
+        <h3 class="panel-title">💡 Recommendations</h3>
+        <div class="s-recos-list"></div>
+      </div>
+      <div class="panel-box s-table" style="display:none;">
+        <h3 class="panel-title">🗂️ Data <span class="sub s-table-sub"></span></h3>
+        <div class="table-scroll"><table class="data s-data-table"></table></div>
+        <div class="table-foot"><span class="rowinfo s-table-rowinfo"></span><button type="button" class="btn-ghost s-csv-dl">⬇ Download CSV</button></div>
+      </div>
+    </div>
+  </template>
 
   <script>
     (function () {
-      const form = document.getElementById('ask-form');
-      if (!form) return;  // empty state -> no question form
+      const askForm = document.getElementById('ask-form');
+      const turns = new Map();   // declared early: the theme toggle re-renders these
 
-      const btn = document.getElementById('ask-btn');
+      // ---------- theme ----------
+      function currentTheme() { return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; }
+      function theme() {
+        const light = currentTheme() === 'light';
+        return light ? {
+          palette: (document.body.dataset.paletteLight || '').split(','),
+          ink: { primary: '#0f172a', secondary: '#334155', muted: '#64748b', grid: 'rgba(15,23,42,0.08)', axis: 'rgba(15,23,42,0.22)' },
+          history: '#2a78d6', forecast: '#eb6834', chartBg: '#ffffff',
+          tipBg: '#ffffff', tipBorder: 'rgba(15,23,42,0.14)', tipText: '#0f172a', pieBorder: '#ffffff'
+        } : {
+          palette: (document.body.dataset.paletteDark || '').split(','),
+          ink: { primary: '#f8fafc', secondary: '#cbd5e1', muted: '#94a3b8', grid: 'rgba(148,163,184,0.12)', axis: 'rgba(148,163,184,0.28)' },
+          history: '#3987e5', forecast: '#d95926', chartBg: '#0b1220',
+          tipBg: 'rgba(2,6,23,0.94)', tipBorder: 'rgba(148,163,184,0.25)', tipText: '#f8fafc', pieBorder: '#0b1220'
+        };
+      }
+      function applyToggleLabels() {
+        const light = currentTheme() === 'light';
+        document.querySelectorAll('[data-theme-toggle]').forEach(b => { b.textContent = light ? '🌙 Dark' : '☀️ Light'; });
+      }
+      applyToggleLabels();
+      document.querySelectorAll('[data-theme-toggle]').forEach(b => b.addEventListener('click', () => {
+        const next = currentTheme() === 'light' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', next);
+        try { localStorage.setItem('da-theme', next); } catch (e) {}
+        applyToggleLabels();
+        // Re-render every chart in every section against the new theme.
+        turns.forEach((t) => (t.sections || []).forEach((sec) => {
+          initChart(sec.root, sec.payload, sec);
+          initForecast(sec.root, sec.payload, sec);
+        }));
+      }));
+
+      if (!askForm) return;  // empty state: nothing else to wire
+
+      const askView = document.getElementById('ask-view');
+      const resultsView = document.getElementById('results-view');
+      const askBtn = document.getElementById('ask-btn');
       const textarea = document.getElementById('question');
-      const panel = document.getElementById('stream-panel');
-      const trace = document.getElementById('trace');
-      const traceTitle = document.getElementById('trace-title');
-      const spinner = document.getElementById('trace-spinner');
-      const answerBox = document.getElementById('stream-answer-box');
-      const answerEl = document.getElementById('stream-answer');
-      const errorBox = document.getElementById('stream-error-box');
-      const errorEl = document.getElementById('stream-error');
+      const convo = document.getElementById('conversation');
+      const followForm = document.getElementById('follow-form');
+      const followInput = document.getElementById('follow-input');
+      const newConvoBtn = document.getElementById('new-convo');
+      const homeBtn = document.getElementById('home-btn');
+      const tpl = document.getElementById('turn-template');
+      const secTpl = document.getElementById('section-template');
 
-      document.querySelectorAll('.sample-chip').forEach(function (chip) {
-        chip.addEventListener('click', function () {
-          textarea.value = chip.textContent.trim();
-          textarea.focus();
+      let turnSeq = 0, askedQuestions = [], streaming = false;
+
+      const esc = (s) => { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; };
+      const q = (root, sel) => root.querySelector(sel);
+
+      document.querySelectorAll('.sample-chip').forEach((chip) => chip.addEventListener('click', () => { textarea.value = chip.textContent.trim(); textarea.focus(); }));
+
+      function showView(name) {
+        if (name === 'results') { askView.classList.remove('active'); resultsView.classList.add('active'); }
+        else { resultsView.classList.remove('active'); askView.classList.add('active'); }
+      }
+
+      // ---------- ECharts option builders (theme-aware) ----------
+      function baseGrid() {
+        const T = theme();
+        return { textStyle: { color: T.ink.secondary, fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' },
+          grid: { left: 12, right: 18, top: 30, bottom: 12, containLabel: true },
+          tooltip: { trigger: 'axis', backgroundColor: T.tipBg, borderColor: T.tipBorder, textStyle: { color: T.tipText }, axisPointer: { type: 'cross', label: { backgroundColor: currentTheme() === 'light' ? '#475569' : '#1e293b' } } } };
+      }
+      const axisCommon = () => { const T = theme(); return { axisLine: { lineStyle: { color: T.ink.axis } }, axisLabel: { color: T.ink.muted }, splitLine: { lineStyle: { color: T.ink.grid } } }; };
+
+      function buildCategoryOption(chart) {
+        const T = theme(), isArea = chart.type === 'area', isLine = chart.type === 'line' || isArea, multi = (chart.series || []).length > 1;
+        const series = (chart.series || []).map((s, i) => {
+          const color = T.palette[i % T.palette.length];
+          const base = { name: s.name, type: isLine ? 'line' : 'bar', data: s.data, itemStyle: { color } };
+          if (isLine) { base.smooth = true; base.symbol = 'circle'; base.symbolSize = 8; base.lineStyle = { width: 2, color }; base.showSymbol = (s.data || []).length <= 40; }
+          if (isArea) base.areaStyle = { color, opacity: 0.18 };
+          if (!isLine) base.itemStyle = { color, borderRadius: [4, 4, 0, 0] };
+          return base;
         });
-      });
-
-      function escapeHtml(s) {
-        const d = document.createElement('div');
-        d.textContent = s == null ? '' : String(s);
-        return d.innerHTML;
+        return Object.assign(baseGrid(), {
+          legend: multi ? { top: 0, textStyle: { color: T.ink.secondary }, icon: 'roundRect' } : undefined,
+          xAxis: Object.assign({ type: 'category', data: chart.categories, name: chart.x_label, nameLocation: 'middle', nameGap: 32, nameTextStyle: { color: T.ink.muted } }, axisCommon()),
+          yAxis: Object.assign({ type: 'value' }, axisCommon()), series });
+      }
+      function buildPieOption(chart) {
+        const T = theme();
+        return { textStyle: baseGrid().textStyle,
+          tooltip: { trigger: 'item', backgroundColor: T.tipBg, borderColor: T.tipBorder, textStyle: { color: T.tipText }, formatter: '{b}: {c} ({d}%)' },
+          legend: { bottom: 0, textStyle: { color: T.ink.secondary }, icon: 'roundRect' },
+          series: [{ type: 'pie', radius: ['42%', '68%'], center: ['50%', '46%'], avoidLabelOverlap: true, itemStyle: { borderColor: T.pieBorder, borderWidth: 2 }, label: { color: T.ink.secondary }, labelLine: { lineStyle: { color: T.ink.axis } }, data: (chart.pie || []).map((d, i) => ({ name: d.name, value: d.value, itemStyle: { color: T.palette[i % T.palette.length] } })) }] };
+      }
+      function buildScatterOption(chart) {
+        const T = theme();
+        return Object.assign(baseGrid(), {
+          tooltip: { trigger: 'item', backgroundColor: T.tipBg, borderColor: T.tipBorder, textStyle: { color: T.tipText } },
+          xAxis: Object.assign({ type: 'value', name: chart.x_label, nameLocation: 'middle', nameGap: 30, nameTextStyle: { color: T.ink.muted } }, axisCommon()),
+          yAxis: Object.assign({ type: 'value', name: chart.y_label }, axisCommon()),
+          series: [{ type: 'scatter', symbolSize: 9, itemStyle: { color: T.history, opacity: 0.7 }, data: chart.points }] });
+      }
+      function chartOption(chart) { if (chart.type === 'pie') return buildPieOption(chart); if (chart.type === 'scatter') return buildScatterOption(chart); return buildCategoryOption(chart); }
+      function forecastOption(fc) {
+        const T = theme(), hist = fc.history || [], fore = fc.forecast || [], n = hist.length;
+        const cats = hist.map(h => h.date).concat(fore.map(f => f.date));
+        const histData = hist.map(h => h.value).concat(fore.map(() => null));
+        const foreData = hist.map((h, i) => i === n - 1 ? h.value : null).concat(fore.map(f => f.value));
+        const bandBase = hist.map(() => null).concat(fore.map(f => f.lower));
+        const bandSpan = hist.map(() => null).concat(fore.map(f => (f.upper != null && f.lower != null) ? f.upper - f.lower : null));
+        return Object.assign(baseGrid(), {
+          legend: { top: 0, data: ['History', 'Forecast'], textStyle: { color: T.ink.secondary }, icon: 'roundRect' },
+          xAxis: Object.assign({ type: 'category', data: cats, boundaryGap: false, axisLabel: { color: T.ink.muted, hideOverlap: true } }, axisCommon()),
+          yAxis: Object.assign({ type: 'value' }, axisCommon()),
+          series: [
+            { name: 'band-base', type: 'line', data: bandBase, stack: 'conf', lineStyle: { opacity: 0 }, showSymbol: false, silent: true, tooltip: { show: false } },
+            { name: 'band-span', type: 'line', data: bandSpan, stack: 'conf', lineStyle: { opacity: 0 }, areaStyle: { color: T.forecast, opacity: 0.15 }, showSymbol: false, silent: true, tooltip: { show: false } },
+            { name: 'History', type: 'line', data: histData, smooth: true, symbol: 'circle', symbolSize: 7, showSymbol: false, lineStyle: { width: 2, color: T.history }, itemStyle: { color: T.history } },
+            { name: 'Forecast', type: 'line', data: foreData, smooth: true, symbol: 'circle', symbolSize: 7, lineStyle: { width: 2, color: T.forecast, type: 'dashed' }, itemStyle: { color: T.forecast }, connectNulls: true }
+          ] });
       }
 
-      function addStep(ev) {
-        const step = document.createElement('div');
-        step.className = 'step';
-        const label = document.createElement('div');
-        label.className = 'step-label';
-        label.innerHTML = '<span class="dot"></span>' + escapeHtml(ev.label || ev.node || 'Working');
-        step.appendChild(label);
-        if (ev.sql) {
-          const pre = document.createElement('pre');
-          pre.textContent = ev.sql;
-          step.appendChild(pre);
+      // ---------- rendering ----------
+      function addStep(root, ev) {
+        const step = document.createElement('div'); step.className = 'step';
+        const label = document.createElement('div'); label.className = 'step-label';
+        label.innerHTML = '<span class="dot"></span>' + esc(ev.label || ev.node || 'Working'); step.appendChild(label);
+        if (ev.sql) { const pre = document.createElement('pre'); pre.textContent = ev.sql; step.appendChild(pre); }
+        if (ev.detail) { const d = document.createElement('div'); d.className = 'detail'; d.textContent = ev.detail; step.appendChild(d); }
+        q(root, '.t-trace-list').appendChild(step);
+      }
+      // `sec` is a section entry {payload, chart, forecast, root} so each analysis in a
+      // multi-section report owns its own chart instances.
+      function initChart(root, payload, sec) {
+        const box = q(root, '.s-chart');
+        if (!payload.chart) { box.style.display = 'none'; return; }
+        box.style.display = 'block';
+        q(root, '.s-chart-title').textContent = payload.chart.title || 'Chart';
+        q(root, '.s-chart-rationale').textContent = payload.chart.rationale || '';
+        if (sec && sec.chart) sec.chart.dispose();
+        const inst = echarts.init(q(root, '.s-chart-canvas'), null, { renderer: 'canvas' });
+        inst.setOption(chartOption(payload.chart)); if (sec) sec.chart = inst;
+      }
+      function initForecast(root, payload, sec) {
+        const box = q(root, '.s-forecast');
+        if (!payload.forecast) { box.style.display = 'none'; return; }
+        box.style.display = 'block';
+        q(root, '.s-fc-summary').textContent = payload.forecast.summary || '';
+        q(root, '.s-fc-method').innerHTML = '<span class="fc-badge">' + esc(payload.forecast.method) + '</span> Real statistical forecast on ' + esc(payload.forecast.frequency) + ' data · shaded band = confidence range' + (payload.forecast.reason ? ' · ' + esc(payload.forecast.reason) : '');
+        if (sec && sec.forecast) sec.forecast.dispose();
+        const inst = echarts.init(q(root, '.s-fc-canvas'), null, { renderer: 'canvas' });
+        inst.setOption(forecastOption(payload.forecast)); if (sec) sec.forecast = inst;
+      }
+      function renderTable(root, table) {
+        const box = q(root, '.s-table');
+        if (!table || !table.columns || !table.rows || !table.rows.length) { box.style.display = 'none'; return; }
+        box.style.display = 'block';
+        const numeric = table.columns.map((_, ci) => table.rows.every(r => r[ci] === null || typeof r[ci] === 'number'));
+        let sortState = { col: -1, dir: 1 };
+        const tbl = q(root, '.s-data-table');
+        const fmt = (v) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) >= 1000) ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : v;
+        function draw(rows) {
+          let html = '<thead><tr>' + table.columns.map((c, ci) => '<th data-col="' + ci + '">' + esc(c) + (sortState.col === ci ? '<span class="arrow">' + (sortState.dir > 0 ? '▲' : '▼') + '</span>' : '') + '</th>').join('') + '</tr></thead><tbody>';
+          html += rows.map(r => '<tr>' + r.map((v, ci) => '<td class="' + (numeric[ci] ? 'num' : '') + '">' + (v === null ? '<span style="opacity:.4">—</span>' : esc(fmt(v))) + '</td>').join('') + '</tr>').join('') + '</tbody>';
+          tbl.innerHTML = html;
+          tbl.querySelectorAll('th').forEach(th => th.addEventListener('click', () => {
+            const ci = +th.dataset.col; sortState = { col: ci, dir: sortState.col === ci ? -sortState.dir : 1 };
+            const sorted = table.rows.slice().sort((a, b) => { const x = a[ci], y = b[ci]; if (x === null) return 1; if (y === null) return -1; return numeric[ci] ? (x - y) * sortState.dir : String(x).localeCompare(String(y)) * sortState.dir; });
+            draw(sorted);
+          }));
         }
-        if (ev.detail) {
-          const d = document.createElement('div');
-          d.className = 'detail';
-          d.textContent = ev.detail;
-          step.appendChild(d);
+        draw(table.rows);
+        const shown = table.rows.length, total = table.total_rows || shown;
+        q(root, '.s-table-sub').textContent = total > shown ? '(showing first ' + shown + ' of ' + total + ')' : (total + ' rows');
+        q(root, '.s-table-rowinfo').textContent = table.columns.length + ' columns · click a header to sort';
+      }
+
+      // Each `result` event appends one analysis block to the turn. A focused question
+      // sends exactly one (no heading); a compound request sends one per planned section.
+      function renderResult(turnNode, id, payload) {
+        const t = turns.get(id);
+        const root = secTpl.content.firstElementChild.cloneNode(true);
+        q(turnNode, '.t-sections').appendChild(root);
+        const sec = { payload, chart: null, forecast: null, root };
+        t.sections.push(sec);
+
+        const meta = payload.section;
+        if (meta && meta.total > 1) {
+          q(root, '.s-head').style.display = 'flex';
+          q(root, '.s-num').textContent = meta.index;
+          q(root, '.s-title').textContent = meta.title || ('Analysis ' + meta.index);
         }
-        trace.appendChild(step);
+        const kpiRow = q(root, '.s-kpi');
+        if (payload.kpis && payload.kpis.length) { kpiRow.style.display = 'grid'; kpiRow.innerHTML = payload.kpis.map(k => '<div class="kpi"><div class="k-label">' + esc(k.label) + '</div><div class="k-value">' + esc(k.display) + '</div></div>').join(''); }
+        if (payload.headline || payload.narrative_html) {
+          q(root, '.s-answer').style.display = 'block';
+          const h = q(root, '.s-headline'); if (payload.headline) { h.style.display = 'block'; h.textContent = payload.headline; }
+          q(root, '.s-answer-content').innerHTML = payload.narrative_html || '';
+        }
+        initChart(root, payload, sec);
+        initForecast(root, payload, sec);
+        if (payload.recommendations && payload.recommendations.length) {
+          q(root, '.s-recos').style.display = 'block';
+          q(root, '.s-recos-list').innerHTML = payload.recommendations.map(r => '<div class="reco"><span class="r-icon">▸</span><div><div class="r-title">' + esc(r.title) + '</div><div class="r-detail">' + esc(r.detail) + '</div></div></div>').join('');
+        }
+        renderTable(root, payload.table);
+        q(turnNode, '.t-actions').style.display = 'flex';
+        q(root, '.s-chart-dl').addEventListener('click', () => downloadChart(sec.chart, 'chart'));
+        q(root, '.s-fc-dl').addEventListener('click', () => downloadChart(sec.forecast, 'forecast'));
+        q(root, '.s-csv-dl').addEventListener('click', () => downloadCsv(payload.table));
+        q(turnNode, '.t-export').onclick = () => exportDashboard(id);
       }
 
-      function finish() {
-        spinner.style.display = 'none';
-        traceTitle.textContent = 'Done';
-        btn.disabled = false;
+      function snapshot(inst) { if (!inst) return ''; inst.setOption({ animation: false }); return inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: theme().chartBg }); }
+      function downloadChart(inst, name) { const url = snapshot(inst); if (!url) return; const a = document.createElement('a'); a.href = url; a.download = name + '.png'; a.click(); }
+      function downloadCsv(table) {
+        if (!table) return;
+        const e = (v) => v === null ? '' : (/[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+        const lines = [table.columns.map(e).join(',')].concat(table.rows.map(r => r.map(e).join(',')));
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = 'data.csv'; a.click();
       }
 
-      form.addEventListener('submit', async function (e) {
-        e.preventDefault();
-        const question = textarea.value.trim();
-        if (!question) { textarea.focus(); return; }
+      function exportDashboard(id) {
+        const html = buildReportHtml(id); if (!html) return;
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' })); a.download = 'data-analyst-report.html'; a.click();
+      }
+      function buildReportHtml(id) {
+        const t = turns.get(id); if (!t || !t.sections.length) return '';
+        // Every section of the report, in order.
+        const body = t.sections.map((sec) => {
+          const p = sec.payload || {};
+          const meta = p.section;
+          const chartImg = snapshot(sec.chart), fcImg = snapshot(sec.forecast);
+          const kpis = (p.kpis || []).map(k => `<div class="kpi"><div class="l">${esc(k.label)}</div><div class="v">${esc(k.display)}</div></div>`).join('');
+          const recos = (p.recommendations || []).map(r => `<li><strong>${esc(r.title)}</strong> — ${esc(r.detail)}</li>`).join('');
+          let tableHtml = '';
+          if (p.table && p.table.rows && p.table.rows.length) {
+            const head = '<tr>' + p.table.columns.map(c => `<th>${esc(c)}</th>`).join('') + '</tr>';
+            const rowsHtml = p.table.rows.slice(0, 100).map(r => '<tr>' + r.map(v => `<td>${v === null ? '' : esc(v)}</td>`).join('') + '</tr>').join('');
+            tableHtml = `<h3>Data</h3><div class="tbl"><table>${head}${rowsHtml}</table></div>` + (p.table.total_rows > 100 ? `<p class="muted">Showing first 100 of ${p.table.total_rows} rows.</p>` : '');
+          }
+          return `${meta && meta.total > 1 ? `<h2>${esc(meta.index + '. ' + (meta.title || 'Analysis'))}</h2>` : ''}
+            ${p.headline ? `<p class="headline">${esc(p.headline)}</p>` : ''}
+            ${kpis ? `<div class="kpis">${kpis}</div>` : ''}
+            <div class="narrative">${p.narrative_html || ''}</div>
+            ${chartImg ? `<h3>${esc((p.chart && p.chart.title) || 'Chart')}</h3><figure><img src="${chartImg}"></figure>` : ''}
+            ${fcImg ? `<h3>Forecast</h3><p>${esc((p.forecast && p.forecast.summary) || '')}</p><figure><img src="${fcImg}"></figure>` : ''}
+            ${recos ? `<h3>Recommendations</h3><ul>${recos}</ul>` : ''}
+            ${tableHtml}`;
+        }).join('\n<hr/>\n');
+        return `<!doctype html><html><head><meta charset="utf-8"><title>Data Analyst Report</title>
+<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#1e293b;background:#f6f7f9;margin:0;padding:32px;}
+.wrap{max-width:900px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:34px;box-shadow:0 10px 30px rgba(2,6,23,.08);}
+.brand{display:flex;align-items:center;gap:10px;} .brand .b{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#60a5fa,#22c55e);display:grid;place-items:center;font-size:1.1rem;}
+h1{font-size:1.4rem;margin:0;} .meta{color:#64748b;font-size:.85rem;margin:8px 0 22px;}
+.q{background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:12px 16px;font-weight:600;color:#1e3a8a;margin-bottom:20px;}
+.headline{font-size:1.1rem;font-weight:700;margin:0 0 10px;} .kpis{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0;}
+.kpi{border:1px solid #e2e8f0;border-radius:12px;padding:12px 16px;min-width:140px;} .kpi .l{font-size:.78rem;color:#64748b;} .kpi .v{font-size:1.4rem;font-weight:700;}
+figure{margin:18px 0;} figure img{width:100%;border:1px solid #e2e8f0;border-radius:12px;display:block;}
+h2{font-size:1.05rem;margin:24px 0 10px;border-top:1px solid #eef1f5;padding-top:18px;} ul{padding-left:20px;} li{margin-bottom:8px;}
+.tbl{overflow-x:auto;border:1px solid #e2e8f0;border-radius:10px;} table{border-collapse:collapse;width:100%;font-size:.85rem;} th,td{padding:8px 12px;border-bottom:1px solid #eef1f5;text-align:left;white-space:nowrap;} th{background:#f8fafc;}
+h3{font-size:.98rem;margin:18px 0 8px;} hr{border:none;border-top:2px solid #eef1f5;margin:30px 0;}
+.muted{color:#94a3b8;font-size:.8rem;} footer{margin-top:26px;color:#94a3b8;font-size:.8rem;text-align:center;} @media print{body{background:#fff;padding:0;}.wrap{box-shadow:none;border:none;}}</style></head>
+<body><div class="wrap"><div class="brand"><div class="b">📊</div><h1>Data Analyst Report</h1></div>
+<div class="meta">Generated ${esc(new Date().toLocaleString())}${t.sections.length > 1 ? ' · ' + t.sections.length + ' analyses' : ''}</div>
+<div class="q">🧑 ${esc(t.question)}</div>
+${body}
+<footer>Generated by Data Analyst · figures computed from your real data</footer></div></body></html>`;
+      }
 
-        // Reset + reveal the results panel, and bring the thinking trace to the front.
-        panel.style.display = 'grid';
-        trace.innerHTML = '';
-        spinner.style.display = 'inline-block';
-        traceTitle.textContent = 'Thinking…';
-        answerBox.style.display = 'none';
-        answerEl.innerHTML = '';
-        answerEl.classList.remove('answer-stream');
-        errorBox.style.display = 'none';
-        errorEl.textContent = '';
-        btn.disabled = true;
-        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      window.addEventListener('resize', () => turns.forEach(t => (t.sections || []).forEach(sec => {
+        if (sec.chart) sec.chart.resize(); if (sec.forecast) sec.forecast.resize();
+      })));
 
-        let streamedText = '';
+      // ---------- conversation flow ----------
+      function newTurn(question) {
+        const id = ++turnSeq;
+        const node = tpl.content.firstElementChild.cloneNode(true);
+        q(node, '.q-bubble').textContent = question;
+        convo.prepend(node);
+        turns.set(id, { question, sections: [], node });
+        return { id, node };
+      }
+      function finishTurn(node) {
+        q(node, '.t-spinner').style.display = 'none';
+        q(node, '.t-trace-title').textContent = 'Analysis steps & SQL';
+        q(node, '.t-trace').open = false;
+      }
 
+      async function ask(question) {
+        if (streaming || !question) return;
+        streaming = true; askBtn.disabled = true; document.getElementById('follow-btn').disabled = true;
+        showView('results');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        const { id, node } = newTurn(question);
+        const historyToSend = askedQuestions.slice(-3); askedQuestions.push(question);
+        textarea.value = ''; followInput.value = '';
         try {
-          const resp = await fetch("{{ url_for('ask') }}", {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ question: question })
-          });
+          const resp = await fetch("{{ url_for('ask') }}", { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ question, history: JSON.stringify(historyToSend) }) });
           if (!resp.ok || !resp.body) throw new Error('Request failed (' + resp.status + ')');
-
-          const reader = resp.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-
+          const reader = resp.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
           while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let nl;
+            const { done, value } = await reader.read(); if (done) break;
+            buffer += decoder.decode(value, { stream: true }); let nl;
             while ((nl = buffer.indexOf('\n')) >= 0) {
-              const line = buffer.slice(0, nl).trim();
-              buffer = buffer.slice(nl + 1);
-              if (!line) continue;
+              const line = buffer.slice(0, nl).trim(); buffer = buffer.slice(nl + 1); if (!line) continue;
               const ev = JSON.parse(line);
-
-              if (ev.type === 'step') {
-                addStep(ev);
-              } else if (ev.type === 'token') {
-                streamedText += ev.text;
-                answerBox.style.display = 'block';
-                answerEl.classList.add('answer-stream');
-                answerEl.textContent = streamedText;
-              } else if (ev.type === 'final') {
-                answerBox.style.display = 'block';
-                answerEl.classList.remove('answer-stream');
-                answerEl.innerHTML = ev.html || escapeHtml(streamedText);
-              } else if (ev.type === 'error') {
-                errorBox.style.display = 'block';
-                errorEl.textContent = ev.message || 'Unknown error';
-              } else if (ev.type === 'done') {
-                finish();
-              }
+              if (ev.type === 'step') addStep(node, ev);
+              else if (ev.type === 'result') renderResult(node, id, ev.payload || {});
+              else if (ev.type === 'error') { q(node, '.t-error').style.display = 'block'; q(node, '.t-error-text').textContent = ev.message || 'Unknown error'; }
+              else if (ev.type === 'done') finishTurn(node);
             }
           }
-          finish();
-        } catch (err) {
-          errorBox.style.display = 'block';
-          errorEl.textContent = String(err);
-          finish();
-        }
+          finishTurn(node);
+        } catch (err) { q(node, '.t-error').style.display = 'block'; q(node, '.t-error-text').textContent = String(err); finishTurn(node); }
+        finally { streaming = false; askBtn.disabled = false; document.getElementById('follow-btn').disabled = false; }
+      }
+
+      askForm.addEventListener('submit', (e) => { e.preventDefault(); ask(textarea.value.trim()); });
+      followForm.addEventListener('submit', (e) => { e.preventDefault(); ask(followInput.value.trim()); });
+      homeBtn.addEventListener('click', () => { showView('ask'); textarea.focus(); });
+      newConvoBtn.addEventListener('click', async () => {
+        if (streaming) return;
+        try { await fetch("{{ url_for('reset') }}", { method: 'POST' }); } catch (e) {}
+        turns.forEach(t => (t.sections || []).forEach(sec => {
+          if (sec.chart) sec.chart.dispose(); if (sec.forecast) sec.forecast.dispose();
+        }));
+        turns.clear(); askedQuestions = []; convo.innerHTML = '';
+        showView('ask'); textarea.value = ''; textarea.focus();
       });
     })();
   </script>

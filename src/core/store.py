@@ -28,6 +28,7 @@ class DatasetEntry:
     name: str               # original filename (for display)
     agent: object           # compiled LangGraph agent bound to this engine
     last_used: float        # epoch seconds of last access
+    profile: dict = field(default_factory=dict)  # data-quality report
     _active: int = 0        # queries currently in flight
     _guard: threading.Lock = field(default_factory=threading.Lock)
 
@@ -61,7 +62,7 @@ class DatasetStore:
         )
         janitor.start()
 
-    def create(self, session_id, engine, base, tables, name, agent) -> DatasetEntry:
+    def create(self, session_id, engine, base, tables, name, agent, profile=None) -> DatasetEntry:
         """Store a new dataset for a session, disposing any previous one."""
         entry = DatasetEntry(
             engine=engine,
@@ -70,6 +71,7 @@ class DatasetStore:
             name=name,
             agent=agent,
             last_used=time.time(),
+            profile=profile or {},
         )
         with self._guard:
             old = self._entries.get(session_id)
