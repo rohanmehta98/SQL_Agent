@@ -41,7 +41,13 @@ def main():
             base.close()
     else:
         app = create_app()
-        app.run(host="0.0.0.0", port=5000, debug=True)
+        host = os.getenv("HOST", "0.0.0.0")
+        port = int(os.getenv("PORT", "5000"))
+        # Debug mode enables the Werkzeug debugger (arbitrary code execution via
+        # the browser console) and the auto-reloader -- never on by default, and
+        # never in a deployment. Opt in locally with FLASK_DEBUG=1.
+        debug = os.getenv("FLASK_DEBUG", "").lower() in ("1", "true", "yes")
+        app.run(host=host, port=port, debug=debug)
 
 
 if __name__ == "__main__":

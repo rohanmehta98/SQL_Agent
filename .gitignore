@@ -8,9 +8,10 @@ __pycache__/
 venv/
 env/
 
-# Environment files
+# Environment files (never commit real secrets) -- but keep the example.
 .env
 .env.*
+!.env.example
 
 # IDE/editor files
 .vscode/

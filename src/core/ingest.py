@@ -1,17 +1,31 @@
 """Ingest uploaded Excel/CSV files into an *in-memory* DuckDB database.
 
 Nothing is written to disk at any point: the raw upload is read straight from
-the request stream into memory, cleaned with pandas, and loaded into an
-in-memory DuckDB database owned by a single "base" connection. Queries run
-through a SQLAlchemy engine whose pool hands each thread its *own cursor* on
-that same in-memory database (``base.cursor()``), which is DuckDB's supported
-multithreading primitive -- so concurrent read queries run truly in parallel
-with no lock. The resulting engine is handed to the LangGraph SQL agent.
+the request stream into memory, cleaned, and loaded into an in-memory DuckDB
+database owned by a single "base" connection. Queries run through a SQLAlchemy
+engine whose pool hands each thread its *own cursor* on that same in-memory
+database (``base.cursor()``), which is DuckDB's supported multithreading
+primitive -- so concurrent read queries run truly in parallel with no lock. The
+resulting engine is handed to the LangGraph SQL agent.
+
+Two ingest paths, chosen by upload size (``_STREAM_THRESHOLD_BYTES``):
+
+* **Small files -> pandas** (``_read_frames``). Reads every cell as an object,
+  which is memory-hungry but survives genuinely messy spreadsheets: title rows
+  above the header, blank rows/columns, duplicate headers, numbers stored as
+  text. Hand-made files need this, and at these sizes the cost is invisible.
+* **Large files (CSV only) -> DuckDB** (``_read_csv_streaming``). DuckDB parses
+  the bytes itself, straight into typed columnar storage -- roughly 20x faster
+  and without ever materializing a Python object per cell. Big CSVs are machine
+  exports with clean single-row headers, so the aggressive cleaning above is
+  not what they need; throughput is. Any failure here falls back to the pandas
+  path, so this can only ever add capability, never remove it.
 
 Eviction must close *both* the engine and the base connection: disposing the
 engine only tears down the cursors, while ``base.close()`` is what actually
 drops the in-memory database (and the data) from RAM.
 """
+import csv
 import io
 import pathlib
 import re
@@ -27,8 +41,37 @@ from src.core import analytics
 # Accepted spreadsheet extensions.
 ALLOWED_EXTENSIONS = {".xlsx", ".xls", ".csv"}
 
+# Security lockdown applied to every dataset connection *after* the upload is
+# loaded. The LangGraph agent runs SQL the LLM writes, and DuckDB's SQL surface
+# can otherwise read/write server files (``read_csv_auto('.env')``,
+# ``COPY ... TO``) and install extensions (``httpfs`` -> data exfiltration). We
+# only need the filesystem during ingest; once the data is in memory we disable
+# it and lock the configuration so injected SQL cannot turn it back on. Queries
+# against the in-memory tables are unaffected. ``lock_configuration`` must be set
+# last -- it freezes every setting, including itself.
+_LOCKDOWN_STATEMENTS = (
+    "SET autoinstall_known_extensions=false",
+    "SET autoload_known_extensions=false",
+    "SET disabled_filesystems='LocalFileSystem'",
+    "SET lock_configuration=true",
+)
+
+
+def _harden(base) -> None:
+    """Disable filesystem/extension access on a loaded connection, then lock it."""
+    for stmt in _LOCKDOWN_STATEMENTS:
+        base.execute(stmt)
+
 # Only look at the top of a sheet when guessing which row is the header.
 _HEADER_SEARCH_ROWS = 20
+
+# CSV uploads above this size skip pandas and are parsed by DuckDB directly.
+# Set to the old upload cap so every file that already worked keeps taking the
+# exact path it took before; only previously-rejected sizes reach the new one.
+_STREAM_THRESHOLD_BYTES = 25 * 1024 * 1024
+
+# Physical rows peeked (never parsed in full) to locate a large CSV's header.
+_PEEK_ROWS = 50
 
 
 def _sanitize_identifier(name: str, fallback: str = "table") -> str:
@@ -101,35 +144,304 @@ def _clean_dataframe(raw: pd.DataFrame) -> pd.DataFrame | None:
     return data
 
 
-def _read_frames(data: bytes, ext: str, filename: str) -> dict[str, pd.DataFrame]:
-    """Read the raw bytes into one cleaned DataFrame per sheet/file."""
-    frames: dict[str, pd.DataFrame] = {}
+def _read_csv_raw(data: bytes) -> pd.DataFrame:
+    """Read a CSV with no header assumptions, tolerating ragged rows.
+
+    ``read_csv(header=None)`` fixes the column count from the first line, so a
+    one-cell title row above a five-column header makes it raise
+    ``ParserError``. That is precisely the messy layout ``_clean_dataframe``
+    exists to untangle, so on that error we measure the widest row ourselves and
+    re-read with an explicit column count, letting short rows pad with NaN. The
+    scan only runs on files that actually need it.
+    """
+    try:
+        return pd.read_csv(io.BytesIO(data), header=None, dtype=object)
+    except pd.errors.ParserError:
+        text = data.decode("utf-8", errors="replace")
+        try:
+            dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t|")
+        except csv.Error:
+            dialect = csv.excel
+        width = max(
+            (len(row) for row in csv.reader(io.StringIO(text), dialect)), default=0
+        )
+        if not width:
+            raise
+        return pd.read_csv(
+            io.BytesIO(data), header=None, dtype=object,
+            names=range(width), engine="python", on_bad_lines="skip",
+        )
+
+
+def _read_excel_sheets(data: bytes) -> dict[str, pd.DataFrame]:
+    """Read every sheet raw, preferring the Rust ``calamine`` reader.
+
+    ``calamine`` parses spreadsheets several times faster than openpyxl and
+    holds far less memory while doing it, which is what makes large workbooks
+    viable. It is an optional dependency and does not cover every exotic file
+    openpyxl/xlrd handle, so any failure falls back to pandas' default engine.
+    """
+    try:
+        return pd.read_excel(
+            io.BytesIO(data), sheet_name=None, header=None,
+            dtype=object, engine="calamine",
+        )
+    except Exception:
+        # Not installed, or a file this engine cannot read -- use the default.
+        return pd.read_excel(
+            io.BytesIO(data), sheet_name=None, header=None, dtype=object
+        )
+
+
+def _unique_table_namer():
+    """Return a namer that turns sheet/file names into unique table names."""
     used: set[str] = set()
 
-    def _register(base_name: str, cleaned: pd.DataFrame) -> None:
+    def name_for(base_name: str) -> str:
         table = _sanitize_identifier(base_name, fallback="data")
         candidate, n = table, 2
         while candidate in used:
             candidate = f"{table}_{n}"
             n += 1
         used.add(candidate)
-        frames[candidate] = cleaned
+        return candidate
+
+    return name_for
+
+
+def _read_frames(data: bytes, ext: str, filename: str) -> dict[str, pd.DataFrame]:
+    """Read the raw bytes into one cleaned DataFrame per sheet/file."""
+    frames: dict[str, pd.DataFrame] = {}
+    name_for = _unique_table_namer()
+
+    def _register(base_name: str, cleaned: pd.DataFrame) -> None:
+        frames[name_for(base_name)] = cleaned
 
     if ext == ".csv":
-        raw = pd.read_csv(io.BytesIO(data), header=None, dtype=object)
+        raw = _read_csv_raw(data)
         cleaned = _clean_dataframe(raw)
         if cleaned is not None:
             _register(pathlib.Path(filename).stem, cleaned)
     else:  # .xlsx / .xls -> every sheet becomes a table
-        sheets = pd.read_excel(
-            io.BytesIO(data), sheet_name=None, header=None, dtype=object
-        )
-        for sheet_name, raw in sheets.items():
+        for sheet_name, raw in _read_excel_sheets(data).items():
             cleaned = _clean_dataframe(raw)
             if cleaned is not None:
                 _register(sheet_name, cleaned)
 
     return frames
+
+
+# ---------------------------------------------------------------------------
+# Streaming CSV path (large uploads)
+# ---------------------------------------------------------------------------
+
+# Bytes peeked to locate the header of a large CSV. Only the first few rows are
+# ever examined; the prefix is generous so a wide header is never cut short.
+_PEEK_BYTES = 256 * 1024
+
+# Candidate SQL expressions for turning a text column into real timestamps,
+# tried in order. TRY_CAST covers ISO and other unambiguous layouts; the two
+# STRPTIME lists disambiguate day-first from month-first, which TRY_CAST alone
+# cannot do (see analytics._parse_dates_best for why this matters).
+_DATE_CASTS = (
+    'TRY_CAST({c} AS TIMESTAMP)',
+    "TRY_STRPTIME({c}, ['%d/%m/%Y','%d-%m-%Y','%d.%m.%Y','%d/%m/%y','%d-%b-%Y'])",
+    "TRY_STRPTIME({c}, ['%m/%d/%Y','%m-%d-%Y','%m.%d.%Y','%m/%d/%y'])",
+)
+
+# A cast is adopted only if it parses this share of non-null values, matching
+# the threshold the pandas path uses in _clean_dataframe.
+_DATE_PARSE_MIN = 0.8
+
+# Rows DuckDB samples to infer column types on the first read attempt.
+_TYPE_SAMPLE_ROWS = 20480
+
+
+class _LazyFrames:
+    """Presents loaded tables as ``{name: DataFrame}`` without holding them all.
+
+    ``analytics.profile_dataset`` only iterates ``.items()``, so yielding each
+    table as it is needed lets the previous one be collected. On a workbook with
+    many sheets that is the difference between one frame resident and all of
+    them.
+    """
+
+    def __init__(self, con, names):
+        self._con = con
+        self._names = list(names)
+
+    def items(self):
+        for name in self._names:
+            yield name, self._con.execute(f'SELECT * FROM "{name}"').df()
+
+
+def _detect_header_skip(data: bytes) -> int:
+    """Physical rows to skip before a large CSV's header row.
+
+    Mirrors the header choice ``_clean_dataframe`` makes -- the first "widest"
+    row near the top, so title rows above the real header are skipped -- but
+    reads only a small prefix with the stdlib csv reader rather than parsing the
+    file into pandas. The stdlib reader tolerates ragged rows (a one-cell title
+    above an eight-column header), which ``pd.read_csv(header=None)`` does not.
+
+    Returns 0 whenever the header already looks like the first row, or if
+    anything about the peek is uncertain -- DuckDB's own sniffer handles that
+    case well, so 0 is the safe default.
+    """
+    try:
+        text = data[:_PEEK_BYTES].decode("utf-8", errors="replace")
+        try:
+            dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t|")
+        except csv.Error:
+            dialect = csv.excel  # fall back to comma
+        rows = []
+        for i, row in enumerate(csv.reader(io.StringIO(text), dialect)):
+            if i >= _PEEK_ROWS:
+                break
+            rows.append(row)
+    except Exception:
+        return 0
+
+    # Index rows by physical position, keeping only those with real content --
+    # blank lines above the header still have to be skipped, so the physical
+    # index is what we return, not the position within this filtered list.
+    filled = [
+        (idx, sum(1 for cell in row if str(cell).strip()))
+        for idx, row in enumerate(rows)
+    ]
+    non_blank = [(idx, n) for idx, n in filled if n]
+    if not non_blank:
+        return 0
+
+    search = non_blank[:_HEADER_SEARCH_ROWS]
+    widest = max(n for _, n in search)
+    for idx, n in search:
+        if n == widest:
+            return idx
+    return 0
+
+
+def _table_columns(con, table: str) -> list[tuple[str, str]]:
+    """[(column_name, duckdb_type), ...] for a loaded table."""
+    rows = con.execute(f'DESCRIBE "{table}"').fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def _quote(name: str) -> str:
+    """Quote an identifier for use in SQL (doubling any embedded quote)."""
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def _prune_blank(con, table: str) -> None:
+    """Drop entirely-empty columns and rows, as the pandas path's dropna does.
+
+    Trailing delimiters are the common cause: they give every row a phantom
+    final column that is NULL all the way down.
+    """
+    cols = [c for c, _ in _table_columns(con, table)]
+    if not cols:
+        return
+
+    counts = con.execute(
+        f'SELECT {", ".join(f"count({_quote(c)})" for c in cols)} FROM "{table}"'
+    ).fetchone() or ()
+    blank = [c for c, n in zip(cols, counts) if not n]
+    # Never drop everything -- an all-empty table is reported as "no rows" later.
+    if blank and len(blank) < len(cols):
+        for c in blank:
+            con.execute(f'ALTER TABLE "{table}" DROP COLUMN {_quote(c)}')
+        cols = [c for c in cols if c not in blank]
+
+    # Rows where every remaining column is NULL (e.g. a ",,,," separator line).
+    predicate = " AND ".join(f"{_quote(c)} IS NULL" for c in cols)
+    con.execute(f'DELETE FROM "{table}" WHERE {predicate}')
+
+
+def _normalize_columns(con, table: str) -> None:
+    """Apply the pandas path's naming rules to DuckDB's sniffed header."""
+    cols = [c for c, _ in _table_columns(con, table)]
+    fixed = _make_unique_columns(cols)
+    for old, new in zip(cols, fixed):
+        if old != new:
+            con.execute(
+                f'ALTER TABLE "{table}" RENAME COLUMN {_quote(old)} TO {_quote(new)}'
+            )
+
+
+def _upgrade_datetime_columns(con, table: str) -> None:
+    """Convert text columns that are really dates into real TIMESTAMPs.
+
+    DuckDB's sniffer already types unambiguous dates, so this only has to catch
+    the layouts it leaves as text -- chiefly day-first exports. Keeping the same
+    rule as the pandas path (adopt only if >=80% of non-null values parse) means
+    both ingest paths hand the agent the same column types, so a question
+    behaves identically whichever path loaded the file.
+    """
+    for col, dtype in _table_columns(con, table):
+        if not str(dtype).upper().startswith("VARCHAR"):
+            continue
+        q = _quote(col)
+
+        # Cheap gate: does a small sample even look like dates?
+        sample = con.execute(
+            f'SELECT {q} FROM "{table}" WHERE {q} IS NOT NULL LIMIT 200'
+        ).fetchall()
+        if not sample:
+            continue
+        series = pd.Series([r[0] for r in sample], dtype="object")
+        if not analytics._looks_datetime(series, str(col)):
+            continue
+
+        non_null = con.execute(
+            f'SELECT count({q}) FROM "{table}"'
+        ).fetchone()[0]
+        if not non_null:
+            continue
+
+        for template in _DATE_CASTS:
+            expr = template.format(c=q)
+            try:
+                parsed = con.execute(
+                    f'SELECT count({expr}) FROM "{table}"'
+                ).fetchone()[0]
+            except duckdb.Error:
+                continue
+            if parsed / non_null >= _DATE_PARSE_MIN:
+                con.execute(
+                    f'ALTER TABLE "{table}" ALTER COLUMN {q} '
+                    f'SET DATA TYPE TIMESTAMP USING {expr}'
+                )
+                break
+
+
+def _read_csv_streaming(con, data: bytes, table: str) -> None:
+    """Parse CSV bytes straight into a typed DuckDB table -- no pandas.
+
+    DuckDB reads the in-memory buffer through fsspec, so this keeps the
+    never-touches-disk guarantee while avoiding a Python object per cell.
+    """
+    skip = _detect_header_skip(data)
+
+    # DuckDB infers column types from a leading sample. That is right almost
+    # always and costs nothing, but a stray non-numeric value far below the
+    # sample -- "N/A" at row 900,000 of an otherwise numeric column -- aborts
+    # the load. Rather than pay for a full type scan on every upload (~4x the
+    # read time), take the cheap sample first and re-read scanning everything
+    # only if it actually fails.
+    for sample_size in (_TYPE_SAMPLE_ROWS, -1):
+        try:
+            rel = con.read_csv(
+                io.BytesIO(data), header=True, skiprows=skip, sample_size=sample_size,
+            )
+            rel.create(table)
+            break
+        except duckdb.Error:
+            con.execute(f'DROP TABLE IF EXISTS "{table}"')
+            if sample_size == -1:
+                raise
+    _prune_blank(con, table)
+    _normalize_columns(con, table)
+    _upgrade_datetime_columns(con, table)
 
 
 def ingest_bytes(data: bytes, filename: str):
@@ -156,24 +468,24 @@ def ingest_bytes(data: bytes, filename: str):
             f"Unsupported file type '{ext}'. Please upload .xlsx, .xls, or .csv."
         )
 
-    frames = _read_frames(data, ext, filename)
-    if not frames:
-        raise ValueError(
-            "No usable data found in the file (all sheets were empty)."
-        )
-
-    # Data-quality report is computed from the cleaned frames before load.
-    profile = analytics.profile_dataset(frames)
-
     # One base connection owns the in-memory database and holds the data.
     base = duckdb.connect(":memory:")
-    tables: dict[str, int] = {}
     try:
-        for table, df in frames.items():
-            base.register("_ingest_df", df)
-            base.execute(f'CREATE OR REPLACE TABLE "{table}" AS SELECT * FROM _ingest_df')
-            base.unregister("_ingest_df")
-            tables[table] = len(df)
+        tables = _load_tables(base, data, ext, filename)
+        if not tables:
+            raise ValueError(
+                "No usable data found in the file (all sheets were empty)."
+            )
+
+        # Data is now in memory -- revoke the filesystem/extension access that
+        # only ingest needed, so the agent's SQL can never reach server files.
+        _harden(base)
+
+        # Profile from the loaded tables. Pulling them back as *typed* frames is
+        # far cheaper than the object-per-cell frame the reader would otherwise
+        # build, and it keeps a single profiler for both paths so the
+        # data-quality report never depends on how the file was read.
+        profile = analytics.profile_dataset(_LazyFrames(base, tables))
 
         # Each pooled connection is a fresh cursor on the SAME in-memory database,
         # so concurrent read queries run in parallel without a shared-connection lock.
@@ -189,3 +501,33 @@ def ingest_bytes(data: bytes, filename: str):
         raise
 
     return engine, base, tables, profile
+
+
+def _load_tables(base, data: bytes, ext: str, filename: str) -> dict[str, int]:
+    """Create every table in the database, returning {table name: row count}.
+
+    Routes large CSVs through DuckDB's own parser and everything else through
+    pandas. A failure in the streaming path is never fatal: it falls back to the
+    pandas path, which is what handled these files before it existed.
+    """
+    if ext == ".csv" and len(data) > _STREAM_THRESHOLD_BYTES:
+        table = _sanitize_identifier(pathlib.Path(filename).stem, fallback="data")
+        try:
+            _read_csv_streaming(base, data, table)
+            rows = base.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
+            if rows:
+                return {table: int(rows)}
+            # Parsed but empty -- let pandas' cleaning have a go before giving up.
+        except (duckdb.Error, ValueError, OSError, ImportError):
+            pass
+        # Leave no half-built table behind for the fallback to trip over.
+        base.execute(f'DROP TABLE IF EXISTS "{table}"')
+
+    frames = _read_frames(data, ext, filename)
+    tables: dict[str, int] = {}
+    for table, df in frames.items():
+        base.register("_ingest_df", df)
+        base.execute(f'CREATE OR REPLACE TABLE "{table}" AS SELECT * FROM _ingest_df')
+        base.unregister("_ingest_df")
+        tables[table] = len(df)
+    return tables

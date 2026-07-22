@@ -82,6 +82,10 @@
     /* theme toggle */
     .theme-toggle { background: var(--card); border: 1px solid var(--border-strong); color: var(--secondary); border-radius: 11px; padding: 9px 13px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
     .theme-toggle:hover { transform: none; box-shadow: none; background: var(--inset); color: var(--ink); }
+    .hero-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .user-chip { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; font-weight: 600; color: var(--secondary); background: var(--inset); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; }
+    .logout-link { font-size: 0.85rem; font-weight: 600; color: var(--secondary); text-decoration: none; border: 1px solid var(--border-strong); border-radius: 11px; padding: 9px 13px; }
+    .logout-link:hover { background: var(--inset); color: var(--ink); }
 
     /* --- empty state --- */
     .empty { text-align: center; padding: 52px 26px; border: 1.5px dashed rgba(96, 165, 250, 0.4); border-radius: 22px; background: var(--card); }
@@ -263,12 +267,15 @@
       <header class="hero">
         <div class="brand">
           <div class="logo">📊</div>
-          <div><div class="tag">AI Data Analyst</div><h1>Data Analyst</h1></div>
+          <div><h1>Data Agent</h1></div>
         </div>
-        <button type="button" class="theme-toggle" data-theme-toggle></button>
+        <div class="hero-actions">
+          {% if auth_enabled and user %}<span class="user-chip" title="{{ user.email }}">{{ user.email }}</span><a class="logout-link" href="{{ url_for('logout') }}">Log out</a>{% endif %}
+          <button type="button" class="theme-toggle" data-theme-toggle></button>
+        </div>
       </header>
       <p style="margin:0 0 18px; max-width:780px; color:var(--secondary); line-height:1.55;">Ask anything in plain English. Your AI analyst writes the SQL,
-        finds the answer, and — when it helps — visualizes it, forecasts what's next, and recommends what to do. Follow-ups welcome; it remembers the conversation.</p>
+        finds the answer, and — when it helps — visualizes it, forecasts what's next, and recommends what to do. Follow-ups welcome.</p>
 
       {% with messages = get_flashed_messages() %}
         {% if messages %}{% for message in messages %}<div class="flash">{{ message }}</div>{% endfor %}{% endif %}
@@ -354,8 +361,11 @@
     {% else %}
     <section class="view active">
       <header class="hero">
-        <div class="brand"><div class="logo">📊</div><div><div class="tag">AI Data Analyst</div><h1>Data Analyst</h1></div></div>
-        <button type="button" class="theme-toggle" data-theme-toggle></button>
+        <div class="brand"><div class="logo">📊</div><div><h1>Data Agent</h1></div></div>
+        <div class="hero-actions">
+          {% if auth_enabled and user %}<span class="user-chip" title="{{ user.email }}">{{ user.email }}</span><a class="logout-link" href="{{ url_for('logout') }}">Log out</a>{% endif %}
+          <button type="button" class="theme-toggle" data-theme-toggle></button>
+        </div>
       </header>
       {% with messages = get_flashed_messages() %}
         {% if messages %}{% for message in messages %}<div class="flash">{{ message }}</div>{% endfor %}{% endif %}

@@ -20,12 +20,28 @@ langchain-google-genai>=2.0.0
 python-dotenv>=1.0.0
 Flask>=2.3.0
 Markdown>=3.3.0
+# Production WSGI servers -- never serve with Flask's dev server in a deployment.
+# gunicorn on Linux hosts (Render/Railway/Fly/VPS); waitress is the cross-platform
+# fallback (and the option that also runs on Windows).
+gunicorn>=21.2.0; platform_system != "Windows"
+waitress>=3.0.0
+
+# Authentication: Auth0 hosted login (OIDC) via Authlib. Auth0 sends the
+# passwordless email codes and throttles abuse; we enforce our own allowlist.
+Authlib>=1.3.0
+requests>=2.31.0
 
 # Excel/CSV -> SQL ingestion
 duckdb>=1.0.0
 duckdb-engine>=0.13.0
 pandas>=2.0.0
 openpyxl>=3.1.0
+# Lets DuckDB parse a large CSV straight from the in-memory upload buffer
+# (no temp file), which is the fast path in src/core/ingest.py.
+fsspec>=2024.2.0
+# Rust spreadsheet reader: several times faster and lighter than openpyxl on
+# large workbooks. Optional -- ingestion falls back to openpyxl if absent.
+python-calamine>=0.2.0
 
 # Analytics engine: profiling, forecasting (Holt-Winters / trend), stats
 numpy>=1.24.0

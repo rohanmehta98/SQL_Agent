@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import secrets
 import uuid
 
 from flask import (
@@ -16,14 +17,20 @@ from flask import (
     stream_with_context,
 )
 from werkzeug.utils import secure_filename
+from werkzeug.middleware.proxy_fix import ProxyFix
 from langchain_community.utilities import SQLDatabase
 
 from src.agent.graph import build_agent, run_agent
 from src.agent.pipeline import analyze_events
 from src.core.ingest import ingest_bytes, ALLOWED_EXTENSIONS
 from src.core.store import dataset_store
+from src.web.auth import init_auth, require_login, auth_enabled, current_user
 
-MAX_CONTENT_LENGTH = 25 * 1024 * 1024  # 25 MB upload cap
+# Upload cap. Large CSVs are parsed by DuckDB straight into columnar storage
+# (see src/core/ingest.py), so this is bounded by the RAM a dataset occupies
+# while held for the session, not by what the reader can chew through: 200 MB
+# of CSV is roughly 3-4M rows and lands well inside a normal machine's memory.
+MAX_CONTENT_LENGTH = int(os.getenv("MAX_UPLOAD_MB", "200")) * 1024 * 1024
 
 
 def _dataset_samples(tables, profile):
@@ -67,8 +74,34 @@ def create_app():
         template_folder=os.path.join(root, "templates"),
         static_folder=os.path.join(root, "static"),
     )
-    app.secret_key = os.getenv("FLASK_SECRET", "dev-secret-change-me")
+    # Behind a platform proxy (Render/Railway/etc.), trust the forwarded headers
+    # so url_for(_external=True) builds correct https callback URLs for Auth0 and
+    # request.remote_addr reflects the real client IP.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    # Session cookies key each browser to its in-memory dataset, so the secret
+    # must be unguessable. Prefer an explicit FLASK_SECRET (stable across
+    # restarts / required if you ever run more than one worker); otherwise fall
+    # back to a random per-process secret -- safe, but it logs users out on
+    # restart, so set FLASK_SECRET in any real deployment.
+    app.secret_key = os.getenv("FLASK_SECRET") or secrets.token_hex(32)
     app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
+    # Harden the session cookie: not readable by JS, not sent cross-site.
+    app.config.update(
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "").lower() in ("1", "true", "yes"),
+    )
+
+    @app.after_request
+    def _security_headers(resp):
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        return resp
+
+    # Auth0 hosted login + allowlist. No-op (with a warning) if AUTH0_DOMAIN is
+    # unset, so local dev works; production must configure it.
+    init_auth(app)
 
     def _sid():
         if "sid" not in session:
@@ -86,6 +119,7 @@ def create_app():
         return f"{_sid()}-{session.get('conv', 0)}"
 
     @app.route("/", methods=["GET", "POST"])
+    @require_login()
     def index():
         sid = _sid()
         entry = dataset_store.get(sid)
@@ -130,15 +164,19 @@ def create_app():
             dataset_name=dataset_name,
             tables=tables,
             profile=profile,
+            user=current_user(),
+            auth_enabled=auth_enabled(),
         )
 
     @app.route("/reset", methods=["POST"])
+    @require_login(api=True)
     def reset():
         """Start a fresh conversation (drop follow-up context) without re-uploading."""
         session["conv"] = session.get("conv", 0) + 1
         return jsonify({"ok": True})
 
     @app.route("/ask", methods=["POST"])
+    @require_login(api=True)
     def ask():
         """Stream the analyst's trace + a structured result payload as NDJSON."""
         sid = _sid()
@@ -191,6 +229,7 @@ def create_app():
         )
 
     @app.route("/upload", methods=["POST"])
+    @require_login()
     def upload():
         sid = _sid()
         file = request.files.get("file")
@@ -228,7 +267,18 @@ def create_app():
         )
         return redirect(url_for("index"))
 
+    @app.errorhandler(413)
+    def too_large(_exc):
+        """Turn Flask's raw 413 page into the same flash message as other errors."""
+        limit_mb = MAX_CONTENT_LENGTH // (1024 * 1024)
+        flash(
+            f"That file is over the {limit_mb} MB limit. Try a CSV export "
+            f"(far smaller than Excel for the same rows), or split the file."
+        )
+        return redirect(url_for("index"))
+
     @app.route("/clear", methods=["POST"])
+    @require_login()
     def clear():
         sid = _sid()
         dataset_store.remove(sid)
