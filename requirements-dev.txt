@@ -1,0 +1,9 @@
+# Test-only dependencies.
+#
+# Pulls in the pinned runtime set so tests (and CI) run against exactly what
+# production installs -- which also makes a green CI run prove that
+# requirements.txt still resolves and installs on Linux / Python 3.12. Kept out
+# of requirements.txt so the deployed image never ships a test framework.
+# Pinned, same policy as requirements.txt.
+-r requirements.txt
+pytest==9.1.1

@@ -2,7 +2,9 @@
 
 Nothing is written to disk at any point: the raw upload is read straight from
 the request stream into memory, cleaned, and loaded into an in-memory DuckDB
-database owned by a single "base" connection. Queries run through a SQLAlchemy
+database owned by a single "base" connection. An upload may carry several files
+at once; they all land in that one database (every sheet of every file its own
+table) so a question can join across them. Queries run through a SQLAlchemy
 engine whose pool hands each thread its *own cursor* on that same in-memory
 database (``base.cursor()``), which is DuckDB's supported multithreading
 primitive -- so concurrent read queries run truly in parallel with no lock. The
@@ -65,6 +67,18 @@ def _harden(base) -> None:
 # Only look at the top of a sheet when guessing which row is the header.
 _HEADER_SEARCH_ROWS = 20
 
+# A number written with thousands separators, anchored and group-exact: 1,234 /
+# 12,345.67 / 1,234,567, plus the Indian lakh grouping (12,34,567) that Tally and
+# most Indian exports produce. The exactness is the whole safety story -- it is
+# what keeps code lists ("1001,1002"), size lists ("36,38,40"), multi-selects
+# ("1,2,3"), European "1.234,56" and decimal-comma values ("0,987", "12,50") out
+# of the conversion, all of which a plain comma-strip would silently mangle.
+_GROUPED_NUMBER = (
+    r"-?(?:[1-9]\d{0,2}(?:,\d{3})+"     # 1,234   12,345   1,234,567
+    r"|[1-9]\d?(?:,\d{2})+,\d{3})"      # 12,34,567   1,23,456
+    r"(?:\.\d+)?"
+)
+
 # CSV uploads above this size skip pandas and are parsed by DuckDB directly.
 # Set to the old upload cap so every file that already worked keeps taking the
 # exact path it took before; only previously-rejected sizes reach the new one.
@@ -101,6 +115,19 @@ def _make_unique_columns(header) -> list[str]:
     return cols
 
 
+def _grouped_numeric(series: pd.Series) -> bool:
+    """True if every comma-bearing value in the column is a grouped number.
+
+    All-or-nothing on purpose. The columns that a plain comma-strip corrupts are
+    uniformly formatted, so "most values parse" would wave them straight
+    through; requiring every one of them to match the strict grammar is what
+    separates "1,234" from "1001,1002".
+    """
+    text = series.dropna().astype(str).str.strip()
+    commas = text[text.str.contains(",", regex=False)]
+    return not commas.empty and bool(commas.str.fullmatch(_GROUPED_NUMBER).all())
+
+
 def _clean_dataframe(raw: pd.DataFrame) -> pd.DataFrame | None:
     """Normalize a messy sheet read with ``header=None``.
 
@@ -133,6 +160,19 @@ def _clean_dataframe(raw: pd.DataFrame) -> pd.DataFrame | None:
     for col in data.columns:
         coerced = pd.to_numeric(data[col], errors="coerce")
         newly_nan = data[col].notna() & coerced.isna()
+        # Numbers written with separators ("1,234") land here as text. Retry
+        # without them, but only when every comma-bearing value in the column is
+        # a well-formed grouped number -- see _GROUPED_NUMBER.
+        if newly_nan.any() and _grouped_numeric(data[col]):
+            # .str.strip() must match the one in _grouped_numeric. Currency
+            # exports often carry a non-breaking space, and stripping it in the
+            # test but not here would accept the column and then fail to convert
+            # it -- leaving text that the date parser reads as a year.
+            coerced = pd.to_numeric(
+                data[col].astype(str).str.strip().str.replace(",", "", regex=False),
+                errors="coerce",
+            )
+            newly_nan = data[col].notna() & coerced.isna()
         if not newly_nan.any():
             data[col] = coerced
 
@@ -193,29 +233,41 @@ def _read_excel_sheets(data: bytes) -> dict[str, pd.DataFrame]:
         )
 
 
-def _unique_table_namer():
-    """Return a namer that turns sheet/file names into unique table names."""
-    used: set[str] = set()
+class _TableNamer:
+    """Allocates unique table names across every sheet of every uploaded file.
 
-    def name_for(base_name: str) -> str:
+    One namer is shared by the whole upload, not created per file. Two workbooks
+    that both contain a "Sheet1", or two CSVs both called data.csv, otherwise
+    sanitize to the same identifier -- and the loader's ``CREATE OR REPLACE``
+    would silently overwrite the first file's rows with the second's.
+    """
+
+    def __init__(self):
+        self._used: set[str] = set()
+
+    def take(self, base_name: str) -> str:
+        """Reserve and return a table name derived from a sheet/file name."""
         table = _sanitize_identifier(base_name, fallback="data")
         candidate, n = table, 2
-        while candidate in used:
+        while candidate in self._used:
             candidate = f"{table}_{n}"
             n += 1
-        used.add(candidate)
+        self._used.add(candidate)
         return candidate
 
-    return name_for
+    def release(self, name: str) -> None:
+        """Hand back a reserved name whose load failed, so a retry can reuse it."""
+        self._used.discard(name)
 
 
-def _read_frames(data: bytes, ext: str, filename: str) -> dict[str, pd.DataFrame]:
+def _read_frames(
+    data: bytes, ext: str, filename: str, namer: _TableNamer
+) -> dict[str, pd.DataFrame]:
     """Read the raw bytes into one cleaned DataFrame per sheet/file."""
     frames: dict[str, pd.DataFrame] = {}
-    name_for = _unique_table_namer()
 
     def _register(base_name: str, cleaned: pd.DataFrame) -> None:
-        frames[name_for(base_name)] = cleaned
+        frames[namer.take(base_name)] = cleaned
 
     if ext == ".csv":
         raw = _read_csv_raw(data)
@@ -414,6 +466,44 @@ def _upgrade_datetime_columns(con, table: str) -> None:
                 break
 
 
+def _upgrade_numeric_columns(con, table: str) -> None:
+    """Convert text columns that are grouped numbers ("1,234") into real numbers.
+
+    The pandas path does this in ``_clean_dataframe``; doing it here too is what
+    keeps both ingest paths handing the agent the same column types, so the same
+    file answers a question identically whichever side of the size threshold it
+    falls on. Same rule as the pandas path, expressed in SQL: every comma-bearing
+    value must match ``_GROUPED_NUMBER``, and every non-null value must then
+    convert. Runs after the datetime upgrade so real dates are already typed.
+    """
+    for col, dtype in _table_columns(con, table):
+        if not str(dtype).upper().startswith("VARCHAR"):
+            continue
+        q = _quote(col)
+
+        commas, matching = con.execute(
+            f'SELECT count(*) FILTER (WHERE contains({q}, \',\')), '
+            f'count(*) FILTER (WHERE contains({q}, \',\') '
+            f'                 AND regexp_full_match(trim({q}), $1)) '
+            f'FROM "{table}" WHERE {q} IS NOT NULL',
+            [_GROUPED_NUMBER],
+        ).fetchone()
+        if not commas or commas != matching:
+            continue
+
+        unconvertible = con.execute(
+            f'SELECT count(*) FROM "{table}" WHERE {q} IS NOT NULL '
+            f"AND TRY_CAST(replace(trim({q}), ',', '') AS DOUBLE) IS NULL"
+        ).fetchone()[0]
+        if unconvertible:
+            continue
+
+        con.execute(
+            f'ALTER TABLE "{table}" ALTER COLUMN {q} SET DATA TYPE DOUBLE '
+            f"USING TRY_CAST(replace(trim({q}), ',', '') AS DOUBLE)"
+        )
+
+
 def _read_csv_streaming(con, data: bytes, table: str) -> None:
     """Parse CSV bytes straight into a typed DuckDB table -- no pandas.
 
@@ -442,14 +532,22 @@ def _read_csv_streaming(con, data: bytes, table: str) -> None:
     _prune_blank(con, table)
     _normalize_columns(con, table)
     _upgrade_datetime_columns(con, table)
+    _upgrade_numeric_columns(con, table)
 
 
-def ingest_bytes(data: bytes, filename: str):
-    """Load a spreadsheet's bytes into a fresh in-memory DuckDB database.
+def ingest_files(files):
+    """Load one or more spreadsheets into a single fresh in-memory DuckDB database.
+
+    Every sheet of every file becomes its own table in the *same* database, so
+    the agent can query -- and join -- across the whole upload in one SQL
+    statement. Table names are handed out by one shared ``_TableNamer`` for
+    exactly that reason (see its docstring).
 
     Args:
-        data: Raw bytes of the uploaded file.
-        filename: Original client filename (drives extension + table naming).
+        files: Iterable of ``(data, filename)`` pairs, consumed lazily. A caller
+            can therefore yield each upload's bytes only when it is about to be
+            loaded and let the previous file's bytes be collected, so peak memory
+            is one file plus the loaded tables -- not the whole batch twice over.
 
     Returns:
         (engine, base, tables, profile) where ``engine`` is a SQLAlchemy engine
@@ -460,22 +558,37 @@ def ingest_bytes(data: bytes, filename: str):
         is the data-quality report (health score + per-column stats + issues).
 
     Raises:
-        ValueError: On unsupported file types or when no rows were found.
+        ValueError: On unsupported file types, or when a file yields no rows.
+            One bad file fails the whole upload rather than loading the rest:
+            answering questions over a silently partial dataset would give the
+            user real-looking numbers computed from missing data. The message
+            names the file at fault.
     """
-    ext = pathlib.Path(filename).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise ValueError(
-            f"Unsupported file type '{ext}'. Please upload .xlsx, .xls, or .csv."
-        )
-
-    # One base connection owns the in-memory database and holds the data.
+    # One base connection owns the in-memory database and holds every file's data.
     base = duckdb.connect(":memory:")
     try:
-        tables = _load_tables(base, data, ext, filename)
+        namer = _TableNamer()
+        tables: dict[str, int] = {}
+        for data, filename in files:
+            ext = pathlib.Path(filename).suffix.lower()
+            if ext not in ALLOWED_EXTENSIONS:
+                raise ValueError(
+                    f"Unsupported file type '{ext}'. Please upload .xlsx, .xls, or .csv."
+                )
+            try:
+                loaded = _load_tables(base, data, ext, filename, namer)
+            except Exception as exc:
+                # Readers raise about the bytes they were handed ("No columns to
+                # parse from file"), which tells a user with five files nothing.
+                raise ValueError(f"'{filename}': {exc}") from exc
+            if not loaded:
+                raise ValueError(
+                    f"No usable data found in '{filename}' (all sheets were empty)."
+                )
+            tables.update(loaded)
+
         if not tables:
-            raise ValueError(
-                "No usable data found in the file (all sheets were empty)."
-            )
+            raise ValueError("No files were uploaded.")
 
         # Data is now in memory -- revoke the filesystem/extension access that
         # only ingest needed, so the agent's SQL can never reach server files.
@@ -503,15 +616,22 @@ def ingest_bytes(data: bytes, filename: str):
     return engine, base, tables, profile
 
 
-def _load_tables(base, data: bytes, ext: str, filename: str) -> dict[str, int]:
-    """Create every table in the database, returning {table name: row count}.
+def ingest_bytes(data: bytes, filename: str):
+    """Load a single spreadsheet's bytes. Thin wrapper over ``ingest_files``."""
+    return ingest_files([(data, filename)])
+
+
+def _load_tables(
+    base, data: bytes, ext: str, filename: str, namer: _TableNamer
+) -> dict[str, int]:
+    """Create this file's tables in the database, returning {table: row count}.
 
     Routes large CSVs through DuckDB's own parser and everything else through
     pandas. A failure in the streaming path is never fatal: it falls back to the
     pandas path, which is what handled these files before it existed.
     """
     if ext == ".csv" and len(data) > _STREAM_THRESHOLD_BYTES:
-        table = _sanitize_identifier(pathlib.Path(filename).stem, fallback="data")
+        table = namer.take(pathlib.Path(filename).stem)
         try:
             _read_csv_streaming(base, data, table)
             rows = base.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
@@ -520,10 +640,12 @@ def _load_tables(base, data: bytes, ext: str, filename: str) -> dict[str, int]:
             # Parsed but empty -- let pandas' cleaning have a go before giving up.
         except (duckdb.Error, ValueError, OSError, ImportError):
             pass
-        # Leave no half-built table behind for the fallback to trip over.
+        # Leave no half-built table behind for the fallback to trip over, and
+        # give the name back so the pandas path reuses it rather than suffixing.
         base.execute(f'DROP TABLE IF EXISTS "{table}"')
+        namer.release(table)
 
-    frames = _read_frames(data, ext, filename)
+    frames = _read_frames(data, ext, filename, namer)
     tables: dict[str, int] = {}
     for table, df in frames.items():
         base.register("_ingest_df", df)

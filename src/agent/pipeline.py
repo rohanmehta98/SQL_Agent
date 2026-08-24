@@ -25,14 +25,12 @@ from __future__ import annotations
 
 import re
 
+from src.agent import sqlguard
 from src.agent.graph import stream_agent_events
 from src.agent.analyst import plan_analysis, render_plan
 from src.agent.planner import looks_multipart, plan_sections
 from src.core import analytics
 from src.core.llm import init_model
-
-# Only ever re-run read-only statements against the dataset.
-_READONLY_OK = re.compile(r"^\s*(select|with|pragma|explain|describe|show)\b", re.IGNORECASE)
 
 # Rows sent to the browser table (analytics still uses the full result set).
 _TABLE_DISPLAY_LIMIT = 200
@@ -52,7 +50,7 @@ _TRAILING_LIMIT = re.compile(r"\bLIMIT\s+\d+\s*%?\s*(?:OFFSET\s+\d+\s*)?$", re.I
 
 def _run_sql_df(base, sql: str):
     """Execute a captured SELECT on a fresh cursor and return a DataFrame."""
-    if not sql or not _READONLY_OK.match(sql):
+    if not sqlguard.is_readonly(sql):
         return None
     try:
         cur = base.cursor()

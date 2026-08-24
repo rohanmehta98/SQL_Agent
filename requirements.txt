@@ -1,9 +1,9 @@
 # ============================================================================
 # SQL Agent Dependencies - Use with Virtual Environment
 # ============================================================================
-# 
+#
 # IMPORTANT: Always activate the virtual environment before installing!
-# 
+#
 # On Windows:
 #   venv\Scripts\activate
 # On macOS/Linux:
@@ -11,41 +11,52 @@
 #
 # Then install with:
 #   pip install -r requirements.txt
+#
+# Versions are PINNED (==) deliberately: these are the versions the app is tested
+# against. Open ranges let a deploy resolve to whatever released that morning,
+# which is how an app that works locally breaks in production -- langchain and
+# pandas have both shipped breaking major versions under the old >= ranges here.
+# To upgrade, bump a pin on purpose, re-run the app, then commit the new pin.
 # ============================================================================
 
-langchain>=0.1.0
-langgraph>=0.0.20
-langchain-community>=0.1.0
-langchain-google-genai>=2.0.0
-python-dotenv>=1.0.0
-Flask>=2.3.0
-Markdown>=3.3.0
+langchain==1.2.17
+langgraph==1.1.10
+langchain-community==0.4.1
+langchain-google-genai==4.2.2
+python-dotenv==1.2.2
+Flask==3.1.3
+Markdown==3.10.2
+# Sanitizes the analyst's LLM-written Markdown before the browser inserts it as
+# innerHTML. Markdown passes raw HTML straight through and the model has read the
+# uploaded spreadsheet, so this is what stops a crafted cell running as script.
+nh3==0.3.6
 # Production WSGI servers -- never serve with Flask's dev server in a deployment.
 # gunicorn on Linux hosts (Render/Railway/Fly/VPS); waitress is the cross-platform
 # fallback (and the option that also runs on Windows).
-gunicorn>=21.2.0; platform_system != "Windows"
-waitress>=3.0.0
+gunicorn==23.0.0; platform_system != "Windows"
+waitress==3.0.2
 
 # Authentication: Auth0 hosted login (OIDC) via Authlib. Auth0 sends the
 # passwordless email codes and throttles abuse; we enforce our own allowlist.
-Authlib>=1.3.0
-requests>=2.31.0
+Authlib==1.7.2
+requests==2.33.1
 
 # Excel/CSV -> SQL ingestion
-duckdb>=1.0.0
-duckdb-engine>=0.13.0
-pandas>=2.0.0
-openpyxl>=3.1.0
+duckdb==1.5.4
+duckdb-engine==0.17.0
+SQLAlchemy==2.0.49
+pandas==3.0.3
+openpyxl==3.1.5
 # Lets DuckDB parse a large CSV straight from the in-memory upload buffer
 # (no temp file), which is the fast path in src/core/ingest.py.
-fsspec>=2024.2.0
+fsspec==2026.6.0
 # Rust spreadsheet reader: several times faster and lighter than openpyxl on
 # large workbooks. Optional -- ingestion falls back to openpyxl if absent.
-python-calamine>=0.2.0
+python-calamine==0.8.2
 
 # Analytics engine: profiling, forecasting (Holt-Winters / trend), stats
-numpy>=1.24.0
-statsmodels>=0.14.0
+numpy==2.4.4
+statsmodels==0.14.6
 
 # Note: interactive charts are rendered client-side with a vendored, offline
 # copy of Apache ECharts at static/vendor/echarts.min.js (no CDN required).

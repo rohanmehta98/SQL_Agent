@@ -64,6 +64,12 @@ def _parse_dates_best(values):
 # Columns whose name hints at a date even before we try to parse values.
 _DATEISH_NAME = ("date", "day", "month", "year", "time", "period", "week", "quarter")
 
+# Digits joined by commas are never dates, but pandas reads them as year-only
+# ones: "1,234" parses to 234-01-01 and "1001,1002" to 1001-01-01. Without this
+# guard a revenue column written with thousands separators is typed as a date,
+# profiled as a time axis, and offered to the user as something to forecast.
+_DIGIT_GROUPS = r"\d+(?:,\d+)+"
+
 
 def _looks_datetime(series: pd.Series, name: str = "") -> bool:
     """True if a mostly-text column parses as dates for the bulk of its values."""
@@ -78,6 +84,12 @@ def _looks_datetime(series: pd.Series, name: str = "") -> bool:
             return non_null.between(1900, 2100).mean() > 0.9
         return False
     sample = non_null.astype(str).head(200)
+    # Any such value is enough to disqualify the column: real date formats that
+    # contain a comma also contain a month name or a space ("January 15, 2023"),
+    # so nothing genuine is lost, while a single "1001,1002" among plain ids is
+    # otherwise sufficient to drag the whole column into the date parser.
+    if sample.str.fullmatch(_DIGIT_GROUPS).any():
+        return False
     return _parse_dates_best(sample)[1] >= 0.8
 
 

@@ -5,7 +5,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Data Analyst — AI over your spreadsheets</title>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     // Apply saved theme before paint to avoid a flash of the wrong theme.
     (function () { try { document.documentElement.setAttribute('data-theme', localStorage.getItem('da-theme') || 'dark'); } catch (e) { document.documentElement.setAttribute('data-theme', 'dark'); } })();
   </script>
@@ -290,11 +290,11 @@
         <div class="dataset-actions">
           {% if profile and profile.health_label %}{% set score = profile.health_score %}
           <span class="health-chip {% if score >= 90 %}h-good{% elif score >= 75 %}h-ok{% elif score >= 55 %}h-fair{% else %}h-bad{% endif %}"
-                onclick="var d=document.getElementById('quality-details'); if(d){d.open=true; d.scrollIntoView({behavior:'smooth'});}">
+                data-opens="quality-details">
             <span class="hdot"></span> Data health: {{ profile.health_label }} ({{ score }}/100)
           </span>{% endif %}
           <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
-            <input type="file" name="file" accept=".xlsx,.xls,.csv" required />
+            <input type="file" name="file" accept=".xlsx,.xls,.csv" multiple required />
             <button type="submit" class="btn-secondary">Replace</button>
           </form>
           <form method="post" action="{{ url_for('clear') }}"><button type="submit" class="btn-secondary">Clear</button></form>
@@ -373,9 +373,9 @@
       <section class="empty">
         <div class="icon">⬆️</div>
         <h2>Upload your data to begin</h2>
-        <p>Excel (.xlsx, .xls) or CSV — every sheet becomes a queryable table, checked for quality on the way in.</p>
+        <p>Excel (.xlsx, .xls) or CSV — pick as many files as you like and analyze them together. Every sheet becomes a queryable table, checked for quality on the way in.</p>
         <form class="upload-form" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data" style="justify-content:center;">
-          <input type="file" name="file" accept=".xlsx,.xls,.csv" required />
+          <input type="file" name="file" accept=".xlsx,.xls,.csv" multiple required />
           <button type="submit">Upload &amp; analyze</button>
         </form>
       </section>
@@ -435,7 +435,7 @@
     </div>
   </template>
 
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       const askForm = document.getElementById('ask-form');
       const turns = new Map();   // declared early: the theme toggle re-renders these
@@ -493,6 +493,12 @@
       const q = (root, sel) => root.querySelector(sel);
 
       document.querySelectorAll('.sample-chip').forEach((chip) => chip.addEventListener('click', () => { textarea.value = chip.textContent.trim(); textarea.focus(); }));
+      // Bound here rather than as an inline onclick= attribute: the CSP omits
+      // 'unsafe-inline' from script-src, which blocks inline handlers outright.
+      document.querySelectorAll('[data-opens]').forEach((el) => el.addEventListener('click', () => {
+        const target = document.getElementById(el.dataset.opens);
+        if (target) { target.open = true; target.scrollIntoView({ behavior: 'smooth' }); }
+      }));
 
       function showView(name) {
         if (name === 'results') { askView.classList.remove('active'); resultsView.classList.add('active'); }
@@ -735,7 +741,16 @@ ${body}
         textarea.value = ''; followInput.value = '';
         try {
           const resp = await fetch("{{ url_for('ask') }}", { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ question, history: JSON.stringify(historyToSend) }) });
-          if (!resp.ok || !resp.body) throw new Error('Request failed (' + resp.status + ')');
+          // A refusal (429 over the rate limit, 401 session expired) answers with
+          // JSON carrying the reason. Surface that instead of the bare status.
+          if (!resp.ok) {
+            let msg = 'Request failed (' + resp.status + ')';
+            try { const j = await resp.json(); if (j && j.message) msg = j.message; } catch (e) { }
+            q(node, '.t-error').style.display = 'block';
+            q(node, '.t-error-text').textContent = msg;
+            finishTurn(node); return;
+          }
+          if (!resp.body) throw new Error('Request failed (' + resp.status + ')');
           const reader = resp.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
           while (true) {
             const { done, value } = await reader.read(); if (done) break;
