@@ -1,9 +1,40 @@
 from typing import Literal
 from langchain_core.messages import AIMessage
+from langchain_core.tools import StructuredTool
 from langgraph.graph import END
 from langgraph.prebuilt import ToolNode
 
 from langchain_community.agent_toolkits import SQLDatabaseToolkit
+
+from src.agent import sqlguard
+
+_NOT_READONLY = (
+    "Error: this tool runs only ONE read-only statement (SELECT or WITH). "
+    "Data-modifying statements and multiple statements separated by ';' are refused. "
+    "Rewrite it as a single SELECT."
+)
+
+
+def _readonly_query_tool(query_tool):
+    """Wrap ``sql_db_query`` so only a single read-only statement can ever run.
+
+    The system prompt below tells the model not to write DML, but the model reads
+    the uploaded spreadsheet, and a crafted cell can talk it out of following a
+    prompt. Refusing here means the dataset cannot be modified whatever the model
+    is persuaded to emit. The refusal comes back as an ordinary tool result, so
+    the agent sees the error and rewrites the query rather than the run crashing.
+    """
+    def run(query: str) -> str:
+        if not sqlguard.is_readonly(query):
+            return _NOT_READONLY
+        return query_tool.invoke({"query": query})
+
+    return StructuredTool.from_function(
+        run,
+        name=query_tool.name,
+        description=query_tool.description,
+        args_schema=query_tool.args_schema,
+    )
 
 GENERATE_QUERY_SYSTEM_PROMPT = """You are an expert data analyst who is a master of SQL,
 interacting with a SQL database to answer a business owner's question.
@@ -73,7 +104,7 @@ def build_nodes(db, model, top_k: int = 1000) -> dict:
 
     list_tables_tool = next(t for t in tools if t.name == "sql_db_list_tables")
     get_schema_tool = next(t for t in tools if t.name == "sql_db_schema")
-    run_query_tool = next(t for t in tools if t.name == "sql_db_query")
+    run_query_tool = _readonly_query_tool(next(t for t in tools if t.name == "sql_db_query"))
 
     get_schema_node = ToolNode([get_schema_tool], name="get_schema")
     run_query_node = ToolNode([run_query_tool], name="run_query")
